@@ -63,3 +63,51 @@ curl -fsS http://127.0.0.1:8080/health
 ## 一起维护
 
 使用个人分支提交 PR，把工具范围、失败语义和验证证据写进 PR。运行 `python3 -m unittest discover -s tests -v` 后再合并。实现边界、表字段和工具接入次序见 [协作与架构](docs/architecture.md)。
+
+## 用自然语言运行一次工具
+
+保持本机服务运行。每次实测先通过 `POST /tasks` 新建一条 `ready` 任务。
+在客户端终端设置本机服务令牌：
+
+```sh
+export HARNESS_TOKEN="$TOKEN"  # 如果当前终端把服务令牌保存在 TOKEN 中
+```
+
+### 使用 OpenAI API
+
+```sh
+python3 -m team_harness.ask --auth api <任务ID> '请计算文本 team-harness 的 SHA-256 指纹和字节数'
+```
+
+客户端终端还需要设置 `OPENAI_API_KEY`。默认模型是 `gpt-6.2-sol`，可通过
+`HARNESS_MODEL` 指定有权调用的模型。服务端无需设置 API Key。
+
+客户端先读取任务状态，然后把提示词和工具定义发给 OpenAI Responses API。
+只在模型返回一条有效的 `text_digest` 调用时，才向本机任务提交工具指令。
+预期返回 `awaiting_review`、版本 2 和 `bytes: 12`，随后可沿用任务接口验收。
+模型调用只做一轮，工具执行继续使用原有服务端的注册表、参数检查和回执。
+
+### 使用 ChatGPT 账号
+
+用 `codex login status` 确认显示 `Logged in using ChatGPT`。如需登录，
+运行 `codex login` 并在浏览器完成登录。为这条路径另建一条 `ready` 任务：
+
+```sh
+python3 -m team_harness.ask --auth codex <任务ID> '请计算文本 team-harness 的 SHA-256 指纹和字节数'
+```
+
+此模式使用 Codex CLI 的账号授权，由 Codex 返回结构化工具指令，
+Harness 仍通过本地 HTTP 执行工具。账号模式默认沿用 Codex CLI 的模型配置，
+也可通过 `HARNESS_MODEL` 指定账号可用的模型。GPT-6.2 需要 Codex CLI 0.166.0 或更新版本。
+
+### 使用 DeepSeek API
+
+在客户端终端设置 `DEEPSEEK_API_KEY`，另建或选用一条 `ready` 任务。
+
+```sh
+python3 -m team_harness.ask --auth deepseek <任务ID> '请计算文本 team-harness 的 SHA-256 指纹和字节数'
+```
+
+该模式通过 DeepSeek Chat Completions 的工具调用接口生成指令，默认模型是
+`deepseek-flash`。可通过 `HARNESS_MODEL` 指定另一个可用的 DeepSeek 模型。
+预期回执包含 `bytes: 12`、`awaiting_review` 和版本 2。

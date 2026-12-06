@@ -1,0 +1,12 @@
+services:
+  harness:
+    build: .
+    environment:
+      HARNESS_TOKEN: ${HARNESS_TOKEN:?Set HARNESS_TOKEN in .env}
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - harness-data:/app/data
+    restart: unless-stopped
+volumes:
+  harness-data:

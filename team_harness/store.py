@@ -7,6 +7,8 @@ import json
 import sqlite3
 from uuid import uuid4
 
+from .data_sources import QUERY_TOOL, read_metric
+from .report import REPORT_TOOL, ReportError, read_report
 from .tools import TOOLS
 
 
@@ -106,28 +108,47 @@ class Store:
         if not isinstance(key, str) or not key.strip() or len(key) > 100 or type(revision) is not int:
             raise RequestError(400, "command requires a key and integer revision")
         fingerprint = hashlib.sha256(encode(request).encode()).hexdigest()
+        tool = request.get("tool")
+        report_command = kind == "run_tool" and tool == REPORT_TOOL["name"]
+        metric_command = kind == "run_tool" and tool == QUERY_TOOL["name"]
+        if report_command or metric_command:
+            with self.connection() as conn:
+                task, replay = self._check_command(conn, task_id, key, revision, fingerprint)
+                if replay is not None:
+                    return replay
+                if task["status"] != "ready":
+                    raise RequestError(409, "task is not ready")
+            arguments = request.get("arguments")
+            if not isinstance(arguments, dict):
+                raise RequestError(400, "report arguments must be an object")
+            try:
+                data = read_report(arguments) if report_command else read_metric(arguments)
+                encode(data)
+            except ReportError as error:
+                raise RequestError(error.status, str(error)) from error
+            except (ValueError, RecursionError) as error:
+                raise RequestError(502, "report response is not valid JSON") from error
+
         with self.connection(write=True) as conn:
-            task = self._task(conn, task_id)
-            receipt = conn.execute(
-                "SELECT request, result FROM receipts WHERE task_id=? AND key=?", (task_id, key),
-            ).fetchone()
-            if receipt is not None:
-                if receipt["request"] != fingerprint:
-                    raise RequestError(409, "command key already used with different inputs")
-                return json.loads(receipt["result"])
-            if revision != task["revision"]:
-                raise RequestError(409, "stale revision, read task again")
+            task, replay = self._check_command(conn, task_id, key, revision, fingerprint)
+            if replay is not None:
+                return replay
             if kind == "run_tool":
                 if task["status"] != "ready":
                     raise RequestError(409, "task is not ready")
                 tool = request.get("tool")
                 args = request.get("arguments")
-                if not isinstance(tool, str) or tool not in TOOLS or not isinstance(args, dict):
-                    raise RequestError(400, "registered tool and object arguments required")
-                try:
-                    result = TOOLS[tool](args)
-                except (ValueError, UnicodeError) as error:
-                    raise RequestError(400, str(error)) from error
+                if report_command:
+                    result = {"date": args["date"], "platform": "CTRIP", "report_saved": False}
+                elif metric_command:
+                    result = {**args, "result_saved": False}
+                else:
+                    if not isinstance(tool, str) or tool not in TOOLS or not isinstance(args, dict):
+                        raise RequestError(400, "registered tool and object arguments required")
+                    try:
+                        result = TOOLS[tool](args)
+                    except (ValueError, UnicodeError) as error:
+                        raise RequestError(400, str(error)) from error
                 status, detail = "awaiting_review", {"tool": tool, "result": result}
             elif kind == "review":
                 if task["status"] != "awaiting_review":
@@ -147,4 +168,21 @@ class Store:
             conn.execute("INSERT INTO receipts VALUES (?, ?, ?, ?)", (
                 task_id, key, fingerprint, encode(result),
             ))
-            return result
+        if report_command:
+            return {**result, "report": data}
+        if metric_command:
+            return {**result, "data": data}
+        return result
+
+    def _check_command(self, conn, task_id, key, revision, fingerprint):
+        task = self._task(conn, task_id)
+        receipt = conn.execute(
+            "SELECT request, result FROM receipts WHERE task_id=? AND key=?", (task_id, key),
+        ).fetchone()
+        if receipt is not None:
+            if receipt["request"] != fingerprint:
+                raise RequestError(409, "command key already used with different inputs")
+            return task, json.loads(receipt["result"])
+        if revision != task["revision"]:
+            raise RequestError(409, "stale revision, read task again")
+        return task, None

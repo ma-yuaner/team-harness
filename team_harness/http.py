@@ -6,6 +6,8 @@ import json
 import re
 import sqlite3
 
+from .data_sources import QUERY_TOOL, catalog
+from .report import REPORT_TOOL, ReportError
 from .store import RequestError, encode
 from .tools import TOOLS
 
@@ -47,7 +49,9 @@ def make_server(host, port, token, store):
             if not hmac.compare_digest(authorization, expected):
                 return self.respond(401, {"error": "authorization required"})
             if method == "GET" and self.path == "/tools":
-                return self.respond(200, {"tools": sorted(TOOLS)})
+                return self.respond(200, {"tools": sorted([*TOOLS, REPORT_TOOL["name"], *([QUERY_TOOL["name"]] if catalog() else [])])})
+            if method == "GET" and self.path == "/data-catalog":
+                return self.respond(200, {"sources": catalog()})
             if self.path == "/tasks":
                 if method == "POST":
                     return self.respond(201, store.create(self.payload().get("title")))
@@ -62,7 +66,7 @@ def make_server(host, port, token, store):
         def dispatch(self, method):
             try:
                 self.route(method)
-            except RequestError as error:
+            except (RequestError, ReportError) as error:
                 self.respond(error.status, {"error": str(error)})
             except sqlite3.Error:
                 self.respond(503, {"error": "storage unavailable"})

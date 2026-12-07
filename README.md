@@ -111,3 +111,86 @@ python3 -m team_harness.ask --auth deepseek <任务ID> '请计算文本 team-har
 该模式通过 DeepSeek Chat Completions 的工具调用接口生成指令，默认模型是
 `deepseek-flash`。可通过 `HARNESS_MODEL` 指定另一个可用的 DeepSeek 模型。
 预期回执包含 `bytes: 12`、`awaiting_review` 和版本 2。
+
+## V3 携程综合日报联调
+
+`ctrip_daily_report` 只查携程单日综合报表。用明确日期，例如
+「查 2026-12-05 的携程综合日报」。模型只接收问题和工具定义，报表请求由
+Harness 服务发出。V3 沿用维护者共享令牌，供本机联调。部署给员工前需接入
+员工身份并在服务器执行工具及数据范围授权。
+
+在**服务进程**设置 `HARNESS_REPORT_URL` 为获准的 HTTPS 报表接口地址，路径后无需附加查询参数。
+同时配置上游正式发放的凭证。如果 API 支持 Bearer token，使用
+`HARNESS_REPORT_BEARER`。如果 API 只认浏览器会话 cookie，经公司批准可使用
+`HARNESS_REPORT_COOKIE` 做短期联调。二选一，会话过期需更换。
+请先确认上游支持 HTTPS 及相应认证，默认不会向 HTTP 或重定向目标发送凭证。
+
+启动 V3 服务并使用带令牌的 `GET /tools` 查看工具名。新建任务后，可先用
+现有 `/commands` 接口直测工具：
+
+```json
+{"kind":"run_tool","key":"report-1","revision":1,"tool":"ctrip_daily_report","arguments":{"date":"2026-12-05"}}
+```
+
+首次成功响应包含 `report` 正文和待验收的任务。SQLite 只保存工具名、
+日期、渠道和任务回执。重试同一指令返回已保存的回执；若要重新取数，请创建新任务。
+报表原始字段及业务错误响应需在现场联调后确认。
+
+## 登记多个数据库
+
+在服务端将 `HARNESS_DATA_CATALOG` 指向一个 JSON 文件。示例中库名、表名和字段名都需要
+替换成已确认的业务口径。每日视图对每个日期最多返回一行，指标列须为数值。
+
+```json
+{
+  "flights": {
+    "description": "机票数仓，负责出票量",
+    "driver": "postgresql",
+    "connection_env": "HARNESS_FLIGHTS_DB",
+    "metrics": {
+      "tickets": {
+        "description": "按业务日期汇总的出票量",
+        "relation": "reporting.flight_daily",
+        "date_column": "business_date",
+        "value_column": "ticket_count"
+      }
+    }
+  },
+  "hotels": {
+    "description": "酒店数仓，负责间夜量",
+    "driver": "mysql",
+    "connection_env": "HARNESS_HOTELS_DB",
+    "metrics": {
+      "room_nights": {
+        "description": "按业务日期汇总的间夜量",
+        "relation": "reporting.hotel_daily",
+        "date_column": "business_date",
+        "value_column": "room_nights"
+      }
+    }
+  }
+}
+```
+
+- PostgreSQL 安装 `python3 -m pip install 'psycopg[binary]'`，连接变量填 PostgreSQL DSN。
+- MySQL 安装 `python3 -m pip install pymysql`，连接变量填 JSON，支持
+  `host`、`port`、`user`、`password`、`database`、`ssl_ca`。
+- SQLite 可用于本地联调，`driver` 写 `sqlite`，连接变量填数据库文件路径。
+
+给每个真实数据库配置获准的只读账号，并把连接变量留在服务端。
+模型读到目录中的来源名、指标名和业务描述，负责选择来源、指标和明确日期。
+服务端只运行配置好的单日指标查询，凭证、连接参数和结果正文不发送给模型。
+在 V3 服务上先创建新任务，再例如运行：
+
+```sh
+python3 -m team_harness.ask --auth codex <任务ID> '查询 2026-12-05 的出票量'
+```
+
+首次成功回执的 `data` 字段返回来源、指标、日期和值。正文值不写入任务记录。
+`status: no_data` 表示该日期无记录。工具只覆盖登记的指标，需要更多指标时继续扩充目录。
+此入口沿用维护者共享令牌，仅用于具备目录内全部指标权限的维护者联调。
+
+日指标需要先筛选再汇总时，可在指标配置中设置 `"aggregate": "sum"` 和
+`"filters": {"状态字段": "固定值"}`。筛选值和日期通过数据库参数绑定。
+没有匹配记录的日期返回 `no_data`。MySQL 配置也支持 `ssl_disabled`，
+仅在公司批准的非 TLS 入口上使用 `true`。

@@ -10,6 +10,9 @@ from tempfile import TemporaryDirectory
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from .data_sources import QUERY_TOOL
+from .report import REPORT_TOOL
+
 
 DIGEST_TOOL = {
     "type": "function",
@@ -25,6 +28,9 @@ DIGEST_TOOL = {
 }
 
 
+MODEL_TOOLS = (DIGEST_TOOL, REPORT_TOOL)
+
+
 def request_json(url, token, body=None, *, timeout):
     data = json.dumps(body).encode() if body is not None else None
     request = Request(url, data=data, headers={
@@ -37,11 +43,15 @@ def request_json(url, token, body=None, *, timeout):
 
 TOOL_INSTRUCTIONS = (
     "Choose text_digest only if the user requests a digest or byte count "
-    "and supplies the text. Pass the requested text verbatim."
+    "and supplies the text. Pass the requested text verbatim. "
+    "Choose ctrip_daily_report only for a Ctrip report with an explicit date. "
+    "Use YYYY-MM-DD and do not guess the date or the platform. "
+    "For database metrics, use query_daily_metric only with an exact source and metric "
+    "from the supplied catalog and an explicit date. If ambiguous, do not call a tool. "
 )
 
 
-def choose_api_tool(prompt, api_key, model):
+def choose_api_tool(prompt, api_key, model, *, tools=MODEL_TOOLS):
     response = request_json(
         "https://api.openai.com/v1/responses",
         api_key,
@@ -49,7 +59,7 @@ def choose_api_tool(prompt, api_key, model):
             "model": model,
             "instructions": TOOL_INSTRUCTIONS,
             "input": prompt,
-            "tools": [DIGEST_TOOL],
+            "tools": list(tools),
             "tool_choice": "auto",
             "parallel_tool_calls": False,
             "store": False,
@@ -62,13 +72,18 @@ def choose_api_tool(prompt, api_key, model):
     if not isinstance(output, list):
         raise ValueError("OpenAI returned invalid output")
     calls = [item for item in output if isinstance(item, dict) and item.get("type") == "function_call"]
-    if len(calls) != 1 or calls[0].get("name") != DIGEST_TOOL["name"]:
-        raise ValueError("expected one text_digest call; no task command submitted")
+    if len(calls) != 1:
+        raise ValueError("expected one tool call; no task command submitted")
     return validate_tool(calls[0]["name"], json.loads(calls[0].get("arguments") or ""))
 
 
-def choose_deepseek_tool(prompt, api_key, model):
-    function = {name: DIGEST_TOOL[name] for name in ("name", "description", "parameters")}
+def choose_deepseek_tool(prompt, api_key, model, *, tools=MODEL_TOOLS):
+    tool_definitions = [
+        {"type": "function", "function": {
+            name: tool[name] for name in ("name", "description", "parameters")
+        }}
+        for tool in tools
+    ]
     response = request_json(
         "https://api.deepseek.com/chat/completions",
         api_key,
@@ -78,7 +93,7 @@ def choose_deepseek_tool(prompt, api_key, model):
                 {"role": "system", "content": TOOL_INSTRUCTIONS},
                 {"role": "user", "content": prompt},
             ],
-            "tools": [{"type": "function", "function": function}],
+            "tools": tool_definitions,
             "tool_choice": "auto",
             "thinking": {"type": "disabled"},
         },
@@ -100,7 +115,7 @@ def choose_deepseek_tool(prompt, api_key, model):
         raise ValueError("invalid DeepSeek tool call; no task command submitted") from error
 
 
-def choose_codex_tool(prompt, model):
+def choose_codex_tool(prompt, model, *, tools=MODEL_TOOLS):
     env = os.environ.copy()
     for name in ("OPENAI_API_KEY", "DEEPSEEK_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "HARNESS_TOKEN", "TOKEN"):
         env.pop(name, None)
@@ -115,8 +130,8 @@ def choose_codex_tool(prompt, model):
     schema = {
         "type": "object",
         "properties": {
-            "tool": {"type": "string", "enum": ["text_digest", "none"]},
-            "arguments": DIGEST_TOOL["parameters"],
+            "tool": {"type": "string", "enum": [*(tool["name"] for tool in tools), "none"]},
+            "arguments": {"anyOf": [tool["parameters"] for tool in tools]},
         },
         "required": ["tool", "arguments"],
         "additionalProperties": False,
@@ -146,11 +161,17 @@ def choose_codex_tool(prompt, model):
 
 
 def validate_tool(tool, arguments):
-    if tool != DIGEST_TOOL["name"]:
-        raise ValueError("Expected text_digest. No task command submitted.")
-    if not isinstance(arguments, dict) or set(arguments) != {"text"} or not isinstance(arguments["text"], str):
-        raise ValueError("expected a text argument; no task command submitted")
-    return tool, arguments
+    for definition in (*MODEL_TOOLS, QUERY_TOOL):
+        if tool == definition["name"]:
+            fields = set(definition["parameters"]["required"])
+            if (
+                isinstance(arguments, dict)
+                and set(arguments) == fields
+                and all(isinstance(value, str) for value in arguments.values())
+            ):
+                return tool, arguments
+            raise ValueError("invalid tool arguments; no task command submitted")
+    raise ValueError("no matching tool; no task command submitted")
 
 
 def main():
@@ -176,19 +197,32 @@ def main():
         parser.error("set DEEPSEEK_API_KEY in this terminal for --auth deepseek")
     model = os.environ.get("HARNESS_MODEL")
 
-    task_url = f"http://127.0.0.1:{args.port}/tasks/{args.task_id}"
+    base_url = f"http://127.0.0.1:{args.port}"
+    task_url = f"{base_url}/tasks/{args.task_id}"
     stage = "reading the local task"
     try:
         task = request_json(task_url, token, timeout=10)
         if task["status"] != "ready":
             parser.exit(1, "Task must be ready; no model request sent.\n")
+        stage = "reading the data catalog"
+        try:
+            sources = request_json(f"{base_url}/data-catalog", token, timeout=10)["sources"]
+        except HTTPError as error:
+            if error.code != 404:
+                raise
+            error.close()
+            sources = []
+        tools = (*MODEL_TOOLS, QUERY_TOOL) if sources else MODEL_TOOLS
+        prompt = args.prompt
+        if sources:
+            prompt = json.dumps({"question": prompt, "data_catalog": sources}, ensure_ascii=False)
         stage = "requesting a tool instruction"
         if args.auth == "codex":
-            tool, arguments = choose_codex_tool(args.prompt, model)
+            tool, arguments = choose_codex_tool(prompt, model, tools=tools)
         elif args.auth == "deepseek":
-            tool, arguments = choose_deepseek_tool(args.prompt, deepseek_key, model or "deepseek-flash")
+            tool, arguments = choose_deepseek_tool(prompt, deepseek_key, model or "deepseek-flash", tools=tools)
         else:
-            tool, arguments = choose_api_tool(args.prompt, api_key, model or "gpt-6.2-sol")
+            tool, arguments = choose_api_tool(prompt, api_key, model or "gpt-6.2-sol", tools=tools)
         stage = "submitting the local tool command"
         receipt = request_json(f"{task_url}/commands", token, {
             "kind": "run_tool",

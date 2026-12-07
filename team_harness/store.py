@@ -40,6 +40,10 @@ class Store:
                     kind TEXT NOT NULL, recorded_at TEXT NOT NULL, detail TEXT NOT NULL,
                     PRIMARY KEY (task_id, revision)
                 );
+                CREATE TABLE IF NOT EXISTS jobs (
+                    task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+                    status TEXT NOT NULL, message TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS receipts (
                     task_id TEXT NOT NULL REFERENCES tasks(id), key TEXT NOT NULL,
                     request TEXT NOT NULL, result TEXT NOT NULL,
@@ -73,7 +77,7 @@ class Store:
             task["id"], task["revision"], kind, now(), encode(detail),
         ))
 
-    def create(self, title):
+    def create(self, title, *, enqueue=False):
         if not isinstance(title, str) or not title.strip() or len(title) > 200:
             raise RequestError(400, "title must contain 1–200 characters")
         task = {"id": uuid4().hex, "title": title.strip(), "status": "ready",
@@ -81,6 +85,8 @@ class Store:
         with self.connection(write=True) as conn:
             conn.execute("INSERT INTO tasks VALUES (:id, :title, :status, :revision, :created_at)", task)
             self._event(conn, task, "created", {})
+            if enqueue:
+                conn.execute("INSERT INTO jobs VALUES (?, 'queued', '')", (task["id"],))
         return task
 
     def list(self):
@@ -92,6 +98,9 @@ class Store:
     def detail(self, task_id):
         with self.connection() as conn:
             task = self._task(conn, task_id)
+            job = conn.execute("SELECT status, message FROM jobs WHERE task_id=?", (task_id,)).fetchone()
+            if job:
+                task["job"] = dict(job)
             task["events"] = [
                 {**dict(row), "detail": json.loads(row["detail"])}
                 for row in conn.execute(
@@ -101,7 +110,34 @@ class Store:
             ]
         return task
 
-    def command(self, task_id, request):
+    def workbench_tasks(self):
+        with self.connection() as conn:
+            return [dict(row) for row in conn.execute("""
+                SELECT tasks.*, jobs.status AS job_status FROM tasks JOIN jobs ON jobs.task_id = tasks.id
+                ORDER BY tasks.created_at DESC, tasks.id DESC LIMIT 100
+            """)]
+
+    def recover_jobs(self):
+        with self.connection(write=True) as conn:
+            conn.execute("UPDATE jobs SET status='queued', message='' WHERE status='running'")
+
+    def claim_job(self):
+        with self.connection(write=True) as conn:
+            row = conn.execute("""
+                SELECT tasks.* FROM jobs JOIN tasks ON tasks.id = jobs.task_id
+                WHERE jobs.status='queued' ORDER BY tasks.created_at, tasks.id LIMIT 1
+            """).fetchone()
+            if row:
+                conn.execute("UPDATE jobs SET status='running' WHERE task_id=?", (row["id"],))
+                return dict(row)
+        return None
+
+    def finish_job(self, task_id, status, message=""):
+        with self.connection(write=True) as conn:
+            conn.execute("UPDATE jobs SET status=?, message=? WHERE task_id=? AND status='running'",
+                         (status, message, task_id))
+
+    def command(self, task_id, request, *, metric_evidence=None):
         kind = request.get("kind")
         key = request.get("key")
         revision = request.get("revision")
@@ -141,7 +177,11 @@ class Store:
                 if report_command:
                     result = {"date": args["date"], "platform": "CTRIP", "report_saved": False}
                 elif metric_command:
-                    result = {**args, "result_saved": False}
+                    result = {**args, "result_saved": metric_evidence is not None}
+                    if metric_evidence is not None:
+                        result["evidence"] = {
+                            **metric_evidence, "status": data["status"], "value": data["value"],
+                        }
                 else:
                     if not isinstance(tool, str) or tool not in TOOLS or not isinstance(args, dict):
                         raise RequestError(400, "registered tool and object arguments required")
@@ -158,6 +198,11 @@ class Store:
                     raise RequestError(400, "decision must be accept or reject")
                 status = "accepted" if decision == "accept" else "rejected"
                 detail = {"decision": decision}
+                reason = request.get("reason")
+                if reason is not None:
+                    if decision != "reject" or not isinstance(reason, str) or not reason.strip() or len(reason) > 400:
+                        raise RequestError(400, "provide a rejection reason of 1–400 characters")
+                    detail["reason"] = reason.strip()
             else:
                 raise RequestError(400, "unknown command")
             task.update(status=status, revision=revision + 1)
@@ -168,6 +213,8 @@ class Store:
             conn.execute("INSERT INTO receipts VALUES (?, ?, ?, ?)", (
                 task_id, key, fingerprint, encode(result),
             ))
+            if metric_evidence is not None:
+                conn.execute("UPDATE jobs SET status='done', message='' WHERE task_id=?", (task_id,))
         if report_command:
             return {**result, "report": data}
         if metric_command:

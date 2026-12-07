@@ -194,3 +194,27 @@ python3 -m team_harness.ask --auth codex <任务ID> '查询 2026-12-05 的出票
 `"filters": {"状态字段": "固定值"}`。筛选值和日期通过数据库参数绑定。
 没有匹配记录的日期返回 `no_data`。MySQL 配置也支持 `ssl_disabled`，
 仅在公司批准的非 TLS 入口上使用 `true`。
+
+## V4 网页查询任务台
+
+服务端配置 `HARNESS_TOKEN`、`HARNESS_DATA_CATALOG` 和目录引用的只读连接变量。
+设置 `DEEPSEEK_API_KEY` 后，若已获准把每日指标摘要写入本地任务库，
+设置 `HARNESS_WORKBENCH_SAVE_RESULTS=1` 启用后台执行。可用
+`HARNESS_WORKBENCH_MODEL` 指定模型，默认 `deepseek-flash`。
+
+用具备对应数据库驱动的 Python 启动服务。例如本机联调可沿用先前的 MySQL 虚拟环境：
+
+```sh
+data/v3-demo/mysql-venv/bin/python -m team_harness --port 8082 --database data/v4/tasks.sqlite3
+```
+
+打开 `http://127.0.0.1:8082/workbench`，输入维护者令牌，再提交一个含
+`YYYY-MM-DD` 日期的单日指标问题。后台独立执行，同一个任务库可以重新读回结果、
+来源和验收记录。数据库中的任务摘要包含问题、日期、指标、来源和结果值。
+真实库和模型凭证留在服务进程；模型接收问题和目录说明，查询结果由服务端直接展示。
+留存开关只影响网页后台任务，原任务 API 沿用原有策略。
+
+后台执行使用单实例。服务重启会重新领取中断的任务，外部只读查询可能重跑。
+退回会保存原因；补充问题或重试可在页面用原问题创建新任务。
+页面面向维护者联调，访问范围沿用共享令牌。目标机器上线前需要验证模型及数据库
+网络、数据目录和持久任务库，并为远程访问配置获准的私有入口。

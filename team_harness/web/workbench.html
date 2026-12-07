@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>查询任务台 | Team Harness</title>
+  <link rel="stylesheet" href="/workbench.css">
+  <script src="/workbench.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <h1>查询任务台</h1>
+    <button id="disconnect" class="secondary" type="button" hidden>退出</button>
+  </header>
+  <main>
+    <form id="connect" class="connect">
+      <label for="token">维护者令牌</label>
+      <div class="input-row">
+        <input id="token" type="password" required autocomplete="off">
+        <button type="submit">进入任务台</button>
+      </div>
+    </form>
+    <p id="notice" role="status" hidden></p>
+    <div id="workbench" hidden>
+      <form id="submit" class="compose">
+        <label for="question">要查什么？</label>
+        <div class="input-row">
+          <textarea id="question" rows="2" maxlength="200" required
+                    placeholder="例如：查 2026-12-06 的出票量"></textarea>
+          <button type="submit">创建任务</button>
+        </div>
+      </form>
+      <div class="layout">
+        <aside>
+          <h2>最近任务</h2>
+          <ul id="tasks"></ul>
+          <p id="no-tasks" class="muted">提交一个问题后，任务会出现在这里。</p>
+        </aside>
+        <section id="detail" aria-label="任务详情">
+          <p class="muted">选择一条任务查看结果和执行记录。</p>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

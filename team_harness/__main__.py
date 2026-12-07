@@ -1,9 +1,11 @@
+from contextlib import nullcontext
 import argparse
 import os
 from pathlib import Path
 
 from .http import make_server
 from .store import Store
+from .workbench import Workbench
 
 
 def main():
@@ -16,7 +18,9 @@ def main():
     if len(token) < 32 or not token.isascii() or not token.isalnum():
         parser.error("set HARNESS_TOKEN to at least 32 ASCII letters or digits")
     args.database.parent.mkdir(parents=True, exist_ok=True)
-    with make_server(args.host, args.port, token, Store(args.database)) as server:
+    store = Store(args.database)
+    workbench = Workbench.configured(store)
+    with make_server(args.host, args.port, token, store, workbench) as server, workbench or nullcontext():
         print(f"Harness listening on {args.host}:{server.server_port}", flush=True)
         try:
             server.serve_forever()

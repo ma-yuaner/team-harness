@@ -77,6 +77,10 @@ def choose_api_tool(prompt, api_key, model, *, tools=MODEL_TOOLS):
     return validate_tool(calls[0]["name"], json.loads(calls[0].get("arguments") or ""))
 
 
+class NoToolCall(ValueError):
+    pass
+
+
 def choose_deepseek_tool(prompt, api_key, model, *, tools=MODEL_TOOLS):
     tool_definitions = [
         {"type": "function", "function": {
@@ -102,6 +106,8 @@ def choose_deepseek_tool(prompt, api_key, model, *, tools=MODEL_TOOLS):
     try:
         choice = response["choices"][0]
         calls = choice["message"].get("tool_calls")
+        if choice["finish_reason"] == "stop" and not calls:
+            raise NoToolCall("expected one DeepSeek function call; no task command submitted")
         if (
             choice["finish_reason"] != "tool_calls"
             or not isinstance(calls, list)

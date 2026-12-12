@@ -69,6 +69,12 @@ struct Notice: Decodable, Identifiable {
     let label: String
     let createdAt: String
     let apnsDelivery: String?
+    let category: String?
+
+    var categoryLabel: String? {
+        ["report_change": "报表变更", "data_analysis": "数据查询／分析", "incident": "异常排查",
+         "system_change": "系统功能变更", "unclassified": "待分类"][category ?? ""]
+    }
 }
 
 struct TaskDetail: Decodable {
@@ -142,6 +148,33 @@ struct TaskDetail: Decodable {
     let title: String
     let status: String
     let revision: Int
+    struct Routing: Decodable {
+        struct Classification: Decodable {
+            let category: String?
+            let subtype: String?
+            let reason: String?
+        }
+        struct Settings: Decodable {
+            let provider: String?
+            let fallback: Bool?
+        }
+        let classification: Classification
+        let settings: Settings
+    }
+
+    struct ModelAttempt: Decodable, Identifiable {
+        let id: Int
+        let stage: String
+        let provider: String
+        let model: String
+        let result: String
+        let reason: String
+    }
+
+    let routing: Routing?
+    let categories: [String: String]?
+    let modelOptions: [String: String]?
+    let modelAttempts: [ModelAttempt]?
     let canDevelop: Bool?
     let releaseCandidate: ReleaseCandidate?
     let publicationCandidate: ReleaseCandidate?
@@ -198,13 +231,17 @@ struct HarnessAPI {
     }
 
     func command(_ task: TaskDetail, kind: String, key: String, answer: String? = nil,
-                 decision: String? = nil, reason: String? = nil, candidateID: String? = nil) async throws {
+                 decision: String? = nil, reason: String? = nil, candidateID: String? = nil,
+                 category: String? = nil, provider: String? = nil, fallback: Bool? = nil) async throws {
         try requireTask(task.id)
         var body: [String: Any] = ["kind": kind, "key": key, "revision": task.revision]
         body["answer"] = answer
         body["decision"] = decision
         body["reason"] = reason
         body["candidate_id"] = candidateID
+        body["category"] = category
+        body["provider"] = provider
+        body["fallback"] = fallback
         _ = try await request("ios/tasks/\(task.id)/commands", method: "POST", body: body)
     }
 

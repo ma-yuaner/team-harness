@@ -401,6 +401,27 @@ Harness 在最近 30 个完整业务日内找该平台最新有数据的一天�
 `verified` 必须包含匹配的运行脚本摘要、可追溯的 `report_reference` 与 `platform_found: true`。
 回执不明或进程中断时，通过同一操作 ID 只读对账，Harness 不自动重试发布。
 
+## V7 需求系统分类与模型切换
+
+设置 `HARNESS_V7_DEMAND_ROUTING=1` 后，需求系统的图文和纯文本来件统一先入箱，再排队分类。
+历史任务保留原状态，打开任务可人工补分类。分类结束后，从网页或 iPhone 下达只读调查指令。
+通用判断方法见 [任务分类与调查](docs/demand-routing.md)，每个项目的仓库、知识入口和工具权限
+通过现有 `HARNESS_REPORT_PROJECTS` 配置绑定。
+
+| 服务端配置 | 用途 |
+|---|---|
+| `HARNESS_V7_INTAKE_MODEL_SHARE=1` | 授权模型读取来件标题、原文、补充说明和附件 OCR 摘要 |
+| `HARNESS_REPORT_MODEL_SHARE=1` | 授权调查模型读取已登记的项目资料 |
+| `HARNESS_REPORT_MODEL` | 调查与来件分类默认使用的 Codex 模型 |
+| `DEEPSEEK_API_KEY` 与 `HARNESS_WORKBENCH_MODEL` | 服务端 DeepSeek 凭据与模型 |
+| `HARNESS_V7_DEEPSEEK_INTAKE=1` | 已授权 DeepSeek 处理来件分类资料时开启 |
+
+项目调查使用 DeepSeek 时，本次可访问的项目配置均需有 `"deepseek_share": true`。
+为数据分析或异常排查开放已登记的指标时，在相应项目加入 `"metric_sources": ["数据目录中的来源 ID"]`。
+指标工具使用 `YYYY-MM-DD` 业务日期。若数据库的日期列存为 `YYYYMMDD`，在该指标配置中设置
+`"date_format": "compact"`。
+网页与 iPhone 按任务共享主模型和兜底开关，任务详情显示实际调用记录。切换从下一次执行生效。
+
 ## 公开版示例
 
 项目配置与脚本使用合成示例。可在具有 Git 历史的示例项目中使用

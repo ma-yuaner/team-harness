@@ -23,6 +23,10 @@ ASSESSMENT = output_schema(decision={"type": "string", "enum": ["implement", "cl
 PATCH = output_schema(source=TEXT)
 
 
+class CodexUnavailable(RuntimeError):
+    pass
+
+
 def run_codex(model, prompt, schema, *, restricted=False):
     # The CLI needs OS settings and its own account session, not application credentials.
     env = {name: os.environ[name] for name in (
@@ -47,11 +51,11 @@ def run_codex(model, prompt, schema, *, restricted=False):
                            capture_output=True, check=True, timeout=120)
             result = json.loads(output.read_text(encoding="utf-8"))
         except FileNotFoundError as error:
-            raise RuntimeError("找不到 Codex CLI 或结构化输出。请检查 codex --version 和 codex login status。") from error
+            raise CodexUnavailable("找不到 Codex CLI 或结构化输出。请检查 codex --version 和 codex login status。") from error
         except subprocess.CalledProcessError as error:
-            raise RuntimeError(f"Codex 执行失败（退出码 {error.returncode}）。请检查账号、模型和网络。") from error
+            raise CodexUnavailable(f"Codex 执行失败（退出码 {error.returncode}）。请检查账号、模型和网络。") from error
         except subprocess.TimeoutExpired as error:
-            raise RuntimeError("Codex 执行超时。请稍后重新创建任务。") from error
+            raise CodexUnavailable("Codex 执行超时。请稍后重新创建任务。") from error
         except ValueError as error:
             raise RuntimeError("Codex 没有返回有效的结构化结果。") from error
     if not isinstance(result, dict) or set(result) != set(schema["required"]) or not all(

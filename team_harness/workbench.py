@@ -11,7 +11,8 @@ from urllib.error import URLError
 from .ask import NoToolCall, choose_deepseek_tool
 from .data_sources import QUERY_TOOL, catalog
 from .development_codex import assess_with_codex, build_with_codex
-from .investigation_agent import investigate_open
+from .demand_routing import ModelRouting, ModelUnavailable, classify, models
+from .investigation_agent import INSTRUCTIONS, SCHEMA, image_text, investigate_open
 from .development_demo import ASSESS_TOOL, BASELINE, assess_requirement, develop_filter
 from .report import ReportError
 from .release_rehearsal import rehearse
@@ -23,7 +24,7 @@ from .store import RequestError, encode
 
 class Workbench:
     def __init__(self, store, api_key, model, *, development_enabled=False,
-                 development_api_key=None, codex_model=None, report_projects=None, report_model=None, report_delivery_mode=None, release_rehearsal=False):
+                 development_api_key=None, codex_model=None, report_projects=None, report_model=None, report_delivery_mode=None, release_rehearsal=False, demand_routing=False):
         self.store = store
         self.api_key = api_key
         self.model = model
@@ -34,6 +35,7 @@ class Workbench:
         self.report_model = report_model
         self.report_delivery_mode = report_delivery_mode
         self.release_rehearsal = release_rehearsal
+        self.demand_routing = demand_routing
         self.stop = Event()
         self.ready = Event()
         self.worker = Thread(target=self.run, name="metric-workbench", daemon=True)
@@ -53,7 +55,8 @@ class Workbench:
             raise ValueError("Live report development requires a read-only connection file.")
         if projects and report_model and os.getenv("HARNESS_REPORT_MODEL_SHARE") != "1":
             raise ValueError("启用开放调查前，请配置已获准处理项目资料的模型并设置 HARNESS_REPORT_MODEL_SHARE=1。")
-        if not metric_key and not development_enabled and not projects:
+        demand_routing = os.getenv("HARNESS_V7_DEMAND_ROUTING") == "1"
+        if not metric_key and not development_enabled and not projects and not demand_routing:
             return None
         executor = os.getenv("HARNESS_DEVELOPMENT_EXECUTOR", "codex")
         if development_enabled and executor not in ("codex", "fixture"):
@@ -63,7 +66,7 @@ class Workbench:
                    development_enabled=development_enabled, development_api_key=api_key,
                    codex_model=codex_model if executor == "codex" else None, report_projects=projects,
                    report_model=report_model, report_delivery_mode=delivery_mode,
-                   release_rehearsal=os.getenv("HARNESS_RELEASE_REHEARSAL") == "1")
+                   release_rehearsal=os.getenv("HARNESS_RELEASE_REHEARSAL") == "1", demand_routing=demand_routing)
 
     def __enter__(self):
         self.store.recover_jobs()
@@ -88,10 +91,10 @@ class Workbench:
 
     def import_demand(self, snapshot, *, await_instruction=False):
         image_request = isinstance(snapshot, dict) and snapshot.get("schema") == "team-harness-demand-v2"
-        if not image_request and not self.development_enabled:
+        if not self.demand_routing and not image_request and not self.development_enabled:
             raise RequestError(503, "开发演练未启用。")
         task = self.store.import_demand(snapshot, await_instruction=await_instruction,
-                                        investigation_enabled=bool(self.report_projects))
+                                        investigation_enabled=bool(self.report_projects), routing=self.demand_routing)
         self.ready.set()
         return task
 
@@ -112,6 +115,15 @@ class Workbench:
                         pass
             self.ready.wait(1)
             self.ready.clear()
+
+    def route_model(self, task, *, intake=False):
+        projects = self.report_projects or []
+        allowed = (os.getenv("HARNESS_V7_DEEPSEEK_INTAKE") == "1" if intake else
+                   bool(projects) and all(project.get("deepseek_share") is True for project in projects))
+        names = models()
+        return ModelRouting(task["routing"]["settings"], names["codex"], names["deepseek"],
+                            self.development_api_key, allowed,
+                            lambda *attempt: self.store.record_model(task, *attempt))
 
     def execute(self, task):
         task_id = task["id"]
@@ -151,12 +163,34 @@ class Workbench:
                 message = str(error)[:250] if type(error) is ValueError else "日报开发或预览校验失败，结果未进入验收。"
                 self.store.finish_job(task_id, "failed", message)
             return
+        if task["job_kind"] == "classify_demand":
+            try:
+                if os.getenv("HARNESS_V7_INTAKE_MODEL_SHARE") != "1":
+                    raise ModelUnavailable("来件尚未获准交给模型，请手动分类。")
+                result = classify(task, image_text(task["images"]), self.route_model(task, intake=True).decide)
+            except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as error:
+                question = str(error) if isinstance(error, ModelUnavailable) else "无法提取附件内容，请补充任务目标。"
+                result = {"category": "unclassified", "subtype": "", "reason": "自动分类未完成", "question": question}
+            self.store.complete_classification(task, result)
+            return
         if task["job_kind"] == "report_investigation":
             try:
                 if not self.report_projects:
+                    if task.get("routing"):
+                        raise ModelUnavailable("尚未登记调查项目。请在服务端配置项目仓库、知识入口和只读工具。")
                     raise ValueError("项目调查未配置。")
-                if self.report_model:
-                    evidence = investigate_open(self.report_projects, task, self.report_model)
+                if task.get("routing") or self.report_model:
+                    if task.get("routing"):
+                        if os.getenv("HARNESS_REPORT_MODEL_SHARE") != "1":
+                            raise ModelUnavailable("请先授权模型读取已登记的项目资料。")
+                        router = self.route_model(task)
+
+                        def decide(_model, context):
+                            return router.decide("investigation", INSTRUCTIONS + "\n资料 JSON：\n" + encode(context), SCHEMA)
+
+                        evidence = investigate_open(self.report_projects, task, self.report_model, decide=decide)
+                    else:
+                        evidence = investigate_open(self.report_projects, task, self.report_model)
                     if evidence["question"]:
                         self.store.pause_investigation(task_id, task["revision"], evidence)
                         return
@@ -167,7 +201,7 @@ class Workbench:
                 self.store.finish_job(task_id, "needs_input", str(error))
             except (OSError, ValueError, RuntimeError, KeyError, TypeError, ImportError, subprocess.SubprocessError,
                     RequestError) as error:
-                message = str(error) if type(error) is RuntimeError else (
+                message = str(error) if isinstance(error, (ModelUnavailable, RuntimeError)) else (
                     "调查未完成，请核对项目配置、知识目录、OCR、Git 和字典连接。"
                 )
                 self.store.finish_job(task_id, "failed", message)

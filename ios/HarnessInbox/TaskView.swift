@@ -29,6 +29,7 @@ struct TaskView: View {
                     Text(status(detail)).font(.subheadline).foregroundStyle(.tint)
                     if let job = detail.job, !job.message.isEmpty { Text(job.message).foregroundStyle(.secondary) }
                 }
+                routingControls(detail)
                 if let source = detail.source {
                     Section("需求系统需求 · 版本 \(source.version)") {
                         Text(source.requirement)
@@ -132,8 +133,50 @@ struct TaskView: View {
     }
 
     @ViewBuilder
+    private func routingControls(_ detail: TaskDetail) -> some View {
+        if let categories = detail.categories, let models = detail.modelOptions {
+            let classification = detail.routing?.classification
+            let provider = detail.routing?.settings.provider ?? "codex"
+            let fallback = detail.routing?.settings.fallback ?? true
+            let locked = busy || ["queued", "running"].contains(detail.job?.status ?? "")
+            Section("任务分类与模型") {
+                Menu {
+                    ForEach(categories.keys.sorted(), id: \.self) { category in
+                        Button(categories[category] ?? category) {
+                            Task { await send(detail, "set_classification", category: category) }
+                        }
+                    }
+                } label: {
+                    LabeledContent("任务类型", value: categories[classification?.category ?? "unclassified"] ?? "待分类")
+                }.disabled(locked)
+                if let subtype = classification?.subtype, !subtype.isEmpty { Text(subtype) }
+                if let reason = classification?.reason { Text(reason).foregroundStyle(.secondary) }
+                Menu {
+                    ForEach(models.keys.sorted(), id: \.self) { next in
+                        Button("\(next) · \(models[next] ?? "")") {
+                            Task { await send(detail, "set_model", provider: next, fallback: fallback) }
+                        }
+                    }
+                } label: {
+                    LabeledContent("选用模型", value: "\(provider) · \(models[provider] ?? "")")
+                }.disabled(locked)
+                Toggle("Codex 失败后用 DeepSeek", isOn: Binding(get: { fallback }, set: { value in
+                    Task { await send(detail, "set_model", provider: provider, fallback: value) }
+                })).disabled(locked || provider != "codex")
+                ForEach(detail.modelAttempts ?? []) { attempt in
+                    let stage = attempt.stage == "classification" ? "分类" : "调查"
+                    let result = ["succeeded": "已调用", "failed": "失败", "blocked": "未调用"][attempt.result] ?? attempt.result
+                    Text("\(stage) · \(attempt.provider) · \(attempt.model) · \(result)")
+                    if !attempt.reason.isEmpty { Text(attempt.reason).foregroundStyle(.secondary) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
     private func actions(_ detail: TaskDetail) -> some View {
-        if detail.job?.status == "awaiting_instruction" {
+        if detail.job?.status == "awaiting_instruction" ||
+            (detail.job?.kind == "report_investigation" && detail.job?.status == "failed") {
             Button("开始调查") { Task { await send(detail, "start_investigation") } }.disabled(busy)
         } else if detail.job?.status == "needs_input" {
             Section("补充需求") {
@@ -255,14 +298,16 @@ struct TaskView: View {
     }
 
     private func send(_ task: TaskDetail, _ kind: String, answer: String? = nil,
-                      decision: String? = nil, reason: String? = nil, candidateID: String? = nil) async {
+                      decision: String? = nil, reason: String? = nil, candidateID: String? = nil,
+                      category: String? = nil, provider: String? = nil, fallback: Bool? = nil) async {
         busy = true
         defer { busy = false }
-        let signature = [String(task.revision), kind, answer ?? "", decision ?? "", reason ?? "", candidateID ?? ""].joined(separator: "\u{0}")
+        let signature = [String(task.revision), kind, answer ?? "", decision ?? "", reason ?? "", candidateID ?? "", category ?? "", provider ?? "", fallback.map { String($0) } ?? ""].joined(separator: "\u{0}")
         let key = receipt.flatMap { $0.signature == signature ? $0.key : nil } ?? UUID().uuidString
         receipt = PendingCommand(signature: signature, key: key)
         do {
-            try await api.command(task, kind: kind, key: key, answer: answer, decision: decision, reason: reason, candidateID: candidateID)
+            try await api.command(task, kind: kind, key: key, answer: answer, decision: decision, reason: reason, candidateID: candidateID,
+                                  category: category, provider: provider, fallback: fallback)
             receipt = nil
             self.answer = ""
             self.reason = ""

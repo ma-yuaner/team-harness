@@ -8,6 +8,7 @@ import re
 import sqlite3
 from uuid import uuid4
 
+from .demand_routing import CATEGORIES
 from .demand_images import image_metadata, validate_images
 from .data_sources import QUERY_TOOL, read_metric
 from .report import REPORT_TOOL, ReportError, read_report
@@ -71,6 +72,16 @@ class Store:
                 CREATE TABLE IF NOT EXISTS report_review_previews (
                     task_id TEXT NOT NULL REFERENCES tasks(id), revision INTEGER NOT NULL, image BLOB NOT NULL,
                     PRIMARY KEY (task_id, revision)
+                );
+                CREATE TABLE IF NOT EXISTS demand_routing (
+                    task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+                    classification TEXT NOT NULL DEFAULT '{}',
+                    settings TEXT NOT NULL DEFAULT '{}'
+                );
+                CREATE TABLE IF NOT EXISTS model_attempts (
+                    id INTEGER PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
+                    revision INTEGER NOT NULL, stage TEXT NOT NULL, provider TEXT NOT NULL,
+                    model TEXT NOT NULL, result TEXT NOT NULL, reason TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS receipts (
                     task_id TEXT NOT NULL REFERENCES tasks(id), key TEXT NOT NULL,
@@ -137,7 +148,7 @@ class Store:
             self._event(conn, task, "created", {})
             if enqueue:
                 status = "queued"
-                if await_instruction:
+                if await_instruction and job_kind != "classify_demand":
                     status = "awaiting_instruction" if job_kind == "report_investigation" else "needs_input"
                 message = ""
                 if status == "awaiting_instruction":
@@ -148,13 +159,15 @@ class Store:
             if await_instruction:
                 self._mobile_notice(conn, task["id"], task["revision"], "new_request")
             if source:
+                if job_kind == "classify_demand":
+                    conn.execute("INSERT INTO demand_routing (task_id) VALUES (?)", (task["id"],))
                 conn.execute("""
                     INSERT INTO demand_sources (task_id, system, demand_id, version, title, requirement, images)
                     VALUES (:task_id, :system, :demand_id, :version, :title, :requirement, :images)
                 """, {**source, "task_id": task["id"], "images": encode(source["images"])})
         return task
 
-    def import_demand(self, snapshot, *, await_instruction=False, investigation_enabled=False):
+    def import_demand(self, snapshot, *, await_instruction=False, investigation_enabled=False, routing=False):
         fields = {"schema", "system", "demand_id", "version", "title", "requirement"}
         if not isinstance(snapshot, dict) or snapshot.get("system") != "demand_intake":
             raise RequestError(400, "请选择需求系统导出的需求文件。")
@@ -164,7 +177,7 @@ class Store:
             not is_image and schema != "team-harness-demand-v1"
         ):
             raise RequestError(400, "不支持的需求系统交接格式。")
-        if is_image and not investigation_enabled:
+        if is_image and not (investigation_enabled or routing):
             raise RequestError(503, "图片调查未配置。")
         try:
             images = validate_images(snapshot["images"]) if is_image else []
@@ -180,7 +193,7 @@ class Store:
         ):
             raise RequestError(400, "需求文件缺少有效编号、版本、标题或原文。")
         source = {**snapshot, "title": title.strip(), "requirement": requirement.strip(), "images": images}
-        kind = "report_investigation" if is_image else "development_demo"
+        kind = "classify_demand" if routing else ("report_investigation" if is_image else "development_demo")
         return self.create(source["title"], enqueue=True, job_kind=kind, source=source,
                            await_instruction=await_instruction)
 
@@ -201,6 +214,12 @@ class Store:
             if source:
                 task["source"] = dict(source)
                 task["source"]["images"] = image_metadata(json.loads(source["images"]))
+            routing = self._routing(conn, task_id)
+            if routing is not None:
+                task["routing"] = routing
+                task["model_attempts"] = [dict(row) for row in conn.execute(
+                    "SELECT * FROM model_attempts WHERE task_id=? ORDER BY id", (task_id,)
+                )]
             task["events"] = [
                 {**dict(row), "detail": json.loads(row["detail"])}
                 for row in conn.execute(
@@ -218,10 +237,47 @@ class Store:
             raise RequestError(404, "找不到需求图片。")
         return images[index]
 
+    def _routing(self, conn, task_id):
+        row = conn.execute("SELECT classification, settings FROM demand_routing WHERE task_id=?", (task_id,)).fetchone()
+        return {key: json.loads(row[key]) for key in row.keys()} if row else None
+
+    def record_model(self, task, stage, provider, model, result, reason):
+        with self.connection(write=True) as conn:
+            conn.execute("""INSERT INTO model_attempts (task_id, revision, stage, provider, model, result, reason)
+                            VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                         (task["id"], task["revision"], stage, provider, model, result, reason))
+
+    def complete_classification(self, task, classification):
+        with self.connection(write=True) as conn:
+            task_id = task["id"]
+            changed = conn.execute("UPDATE tasks SET revision=revision+1 WHERE id=? AND revision=?",
+                                   (task_id, task["revision"]))
+            if not changed.rowcount:
+                raise RequestError(409, "分类期间任务已更新。")
+            self._set_classification(conn, task_id, classification)
+            current = self._task(conn, task_id)
+            self._event(conn, current, "classify_demand", classification)
+            if classification["category"] == "unclassified":
+                self._notify_mobile_task(conn, task_id, "needs_input")
+
+    def _set_classification(self, conn, task_id, classification):
+        pending = classification["category"] == "unclassified"
+        conn.execute("UPDATE demand_routing SET classification=? WHERE task_id=?",
+                     (encode(classification), task_id))
+        conn.execute("UPDATE jobs SET kind=?, status=?, message=? WHERE task_id=?", (
+            "classify_demand" if pending else "report_investigation",
+            "needs_input" if pending else "awaiting_instruction",
+            (classification.get("question") or "请补充希望完成的动作和目标。") if pending
+            else "已分类。点击「开始调查」执行只读调查。", task_id,
+        ))
+
     def workbench_tasks(self):
         with self.connection() as conn:
             return [dict(row) for row in conn.execute("""
-                SELECT tasks.*, jobs.status AS job_status, jobs.kind AS job_kind FROM tasks JOIN jobs ON jobs.task_id = tasks.id
+                SELECT tasks.*, jobs.status AS job_status, jobs.kind AS job_kind,
+                       json_extract(demand_routing.classification, '$.category') AS category
+                FROM tasks JOIN jobs ON jobs.task_id = tasks.id
+                LEFT JOIN demand_routing ON demand_routing.task_id = tasks.id
                 ORDER BY tasks.created_at DESC, tasks.id DESC LIMIT 100
             """)]
 
@@ -240,7 +296,8 @@ class Store:
             if row:
                 conn.execute("UPDATE jobs SET status='running' WHERE task_id=?", (row["id"],))
                 task = dict(row)
-                if task["job_kind"] in ("development_demo", "report_investigation"):
+                task["routing"] = self._routing(conn, task["id"])
+                if task["job_kind"] in ("development_demo", "report_investigation", "classify_demand"):
                     source = conn.execute("SELECT requirement, images FROM demand_sources WHERE task_id=?", (task["id"],)).fetchone()
                     if source:
                         task["request_text"] = source["requirement"]
@@ -416,7 +473,9 @@ class Store:
     def mobile_notices(self):
         with self.connection() as conn:
             return [dict(row) for row in conn.execute("""
-                SELECT n.*, t.title FROM mobile_notices n JOIN tasks t ON n.task_id = t.id
+                SELECT n.*, t.title, json_extract(r.classification, '$.category') AS category
+                FROM mobile_notices n JOIN tasks t ON n.task_id = t.id
+                LEFT JOIN demand_routing r ON r.task_id = t.id
                 ORDER BY n.id DESC LIMIT 50
             """)]
 
@@ -540,10 +599,35 @@ class Store:
                     except (ValueError, UnicodeError) as error:
                         raise RequestError(400, str(error)) from error
                 status, detail = "awaiting_review", {"tool": tool, "result": result}
+            elif kind in ("set_classification", "set_model"):
+                routing = self._routing(conn, task_id)
+                job = conn.execute("SELECT kind,status FROM jobs WHERE task_id=?", (task_id,)).fetchone()
+                if not job or job["status"] in ("queued", "running"):
+                    raise RequestError(409, "请等待本次执行结束。")
+                if routing is None:
+                    if not conn.execute("SELECT 1 FROM demand_sources WHERE task_id=?", (task_id,)).fetchone():
+                        raise RequestError(409, "仅支持需求系统任务。")
+                    conn.execute("INSERT INTO demand_routing (task_id) VALUES (?)", (task_id,))
+                if kind == "set_model":
+                    provider, fallback = request.get("provider"), request.get("fallback")
+                    if provider not in ("codex", "deepseek") or type(fallback) is not bool:
+                        raise RequestError(400, "请选择模型和兜底设置。")
+                    detail = {"provider": provider, "fallback": fallback}
+                    conn.execute("UPDATE demand_routing SET settings=? WHERE task_id=?", (encode(detail), task_id))
+                else:
+                    category = request.get("category")
+                    if not isinstance(category, str) or category not in CATEGORIES:
+                        raise RequestError(400, "请选择有效的任务分类。")
+                    detail = {"category": category, "subtype": "", "reason": "人工分类", "question": ""}
+                    if task["status"] == "ready" and job["kind"] in ("report_investigation", "classify_demand", "development_demo"):
+                        self._set_classification(conn, task_id, detail)
+                    else:
+                        conn.execute("UPDATE demand_routing SET classification=? WHERE task_id=?", (encode(detail), task_id))
+                status = task["status"]
             elif kind == "start_investigation":
                 updated = conn.execute("""
                     UPDATE jobs SET status='queued', message=''
-                    WHERE task_id=? AND kind='report_investigation' AND status='awaiting_instruction'
+                    WHERE task_id=? AND kind='report_investigation' AND status IN ('awaiting_instruction','failed')
                 """, (task_id,))
                 if task["status"] != "ready" or not updated.rowcount:
                     raise RequestError(409, "任务当前不等待调查指令。")
@@ -623,7 +707,7 @@ class Store:
                     raise RequestError(400, "请填写 1–400 字的需求补充。")
                 job = conn.execute("SELECT status, kind, message FROM jobs WHERE task_id=?", (task_id,)).fetchone()
                 if (task["status"] != "ready" or not job or job["status"] != "needs_input"
-                        or job["kind"] not in ("development_demo", "report_investigation")):
+                        or job["kind"] not in ("development_demo", "report_investigation", "classify_demand")):
                     raise RequestError(409, "任务当前不等待开发需求补充。")
                 status = "ready"
                 detail = {"question": job["message"], "answer": answer.strip()}

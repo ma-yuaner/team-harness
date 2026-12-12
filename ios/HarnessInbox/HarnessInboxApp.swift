@@ -7,6 +7,20 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
     @Published var token: String?
     @Published var destination: String?
     @Published var issue: String?
+    @Published var authorization = "正在检查"
+    @Published var registration = "未开始"
+
+    func refreshAuthorization() async -> UNAuthorizationStatus {
+        let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        switch status {
+        case .authorized: authorization = "已允许"
+        case .provisional, .ephemeral: authorization = "临时授权"
+        case .denied: authorization = "已拒绝"
+        case .notDetermined: authorization = "尚未授权"
+        @unknown default: authorization = "未知"
+        }
+        return status
+    }
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
@@ -16,19 +30,24 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken data: Data) {
         issue = nil
+        registration = "已取得令牌"
         token = data.map { String(format: "%02x", $0) }.joined()
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-        issue = "系统未发放推送令牌。请检查签名和 Push Notifications 能力。"
+        registration = "注册失败"
+        let detail = error as NSError
+        issue = "系统未发放推送令牌（\(detail.domain) \(detail.code)）。\(detail.localizedDescription)"
     }
 
     func enable() async {
         do {
             let enabled = try await UNUserNotificationCenter.current()
                 .requestAuthorization(options: [.alert, .badge, .sound])
+            _ = await refreshAuthorization()
             if enabled {
                 issue = nil
+                registration = "正在注册"
                 UIApplication.shared.registerForRemoteNotifications()
             } else {
                 issue = "请在 iPhone 设置里允许 Team Harness 通知。"
@@ -39,7 +58,7 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
     }
 
     func resumeRegistration() async {
-        let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        let status = await refreshAuthorization()
         if [.authorized, .provisional, .ephemeral].contains(status) {
             UIApplication.shared.registerForRemoteNotifications()
         }

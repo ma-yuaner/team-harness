@@ -95,7 +95,10 @@ def read_metric(arguments):
         value_column = sql_identifier(metric["value_column"], quote)
         select = f"SELECT {value_column}"
         where = [f"{day_column} = {marker}"]
-        values = [day]
+        date_format = metric.get("date_format", "iso")
+        if date_format not in ("iso", "compact"):
+            raise ValueError("unsupported metric date format")
+        values = [day.replace("-", "") if date_format == "compact" else day]
         filters = metric.get("filters", {})
         if not isinstance(filters, dict) or any(not isinstance(value, str) for value in filters.values()):
             raise ValueError("metric filters must be a mapping of columns to strings")

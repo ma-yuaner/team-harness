@@ -85,7 +85,7 @@ struct InboxView: View {
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 5) {
                             Text(notice.title).font(.headline)
-                            Text(notice.label).font(.subheadline).foregroundStyle(.secondary)
+                            Text([notice.categoryLabel, notice.label].compactMap { $0 }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
                             if let date = noticeDate(notice.createdAt) {
                                 Text(date.formatted(.dateTime.month().day().hour().minute()))
                                     .font(.caption).foregroundStyle(.secondary)
@@ -105,6 +105,9 @@ struct InboxView: View {
         NavigationStack {
             Form {
                 if let connection { Text(connection.address.host ?? connection.address.absoluteString) }
+                LabeledContent("系统授权", value: push.authorization)
+                LabeledContent("APNs 令牌", value: push.registration)
+                LabeledContent("服务端登记", value: registeredToken == nil ? "未登记" : "已登记")
                 Button("开启系统通知") {
                     Task {
                         pushEnabled = true
@@ -114,12 +117,12 @@ struct InboxView: View {
                 }
                 if let issue = push.issue { Text(issue).foregroundStyle(.red).font(.footnote) }
                 if registeredToken != nil {
-                    Text("设备已登记").foregroundStyle(accent)
                     Button("撤销此设备的推送") { Task { await revokeDevice() } }
                 }
                 if let message { Text(message).foregroundStyle(.red).font(.footnote) }
                 Button("退出连接", role: .destructive) { Task { await disconnect() } }
             }
+            .task { _ = await push.refreshAuthorization() }
             .navigationTitle("连接与通知")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { showSettings = false } } }
         }

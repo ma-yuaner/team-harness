@@ -10,6 +10,9 @@ SwiftUI 原生收件箱，最低 iOS 17。手机通过私有 HTTPS 读写同一�
 2. 真机远程通知使用团队中启用了 Push Notifications 的 App ID 和对应的开发签名。
    Xcode Debug 对应 APNs development。选中连接的 iPhone，按 Run。手机如提示需启用开发者模式，
    按系统提示完成。这个流程不需要公开上架。
+   如果 Xcode 报 profile 缺少 Push Notifications 或 `aps-environment`，先在 Apple Developer
+   的 App ID 启用能力，再由 Xcode 更新 provisioning profile。真机签名成功后，用
+   `codesign -d --entitlements :- /实际构建路径/HarnessInbox.app` 核对安装包的推送环境。
 3. 启动已配置私有 HTTPS 的 Harness。先生成独立的手机凭据并在已有启动环境中设置
    `HARNESS_IOS_TOKEN`，客户端连接时输入同一字符串。已有 `HARNESS_TOKEN` 和需求系统入口凭据继续各司其职。
 4. 打开 App，输入 Harness 的 HTTPS 根地址和手机凭据。连接后可以使用收件箱和调查指令。

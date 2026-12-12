@@ -81,7 +81,8 @@ class NoToolCall(ValueError):
     pass
 
 
-def choose_deepseek_tool(prompt, api_key, model, *, tools=MODEL_TOOLS, instructions=TOOL_INSTRUCTIONS):
+def choose_deepseek_tool(prompt, api_key, model, *, tools=MODEL_TOOLS, instructions=TOOL_INSTRUCTIONS,
+                         tool_choice="auto"):
     tool_definitions = [
         {"type": "function", "function": {
             name: tool[name] for name in ("name", "description", "parameters")
@@ -98,7 +99,7 @@ def choose_deepseek_tool(prompt, api_key, model, *, tools=MODEL_TOOLS, instructi
                 {"role": "user", "content": prompt},
             ],
             "tools": tool_definitions,
-            "tool_choice": "auto",
+            "tool_choice": tool_choice,
             "thinking": {"type": "disabled"},
         },
         timeout=60,

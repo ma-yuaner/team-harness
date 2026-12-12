@@ -25,7 +25,7 @@ def main():
     mobile = MobilePush.configured(store)
     apns = APNs.configured(store)
     with (
-        make_server(args.host, args.port, token, store, workbench, mobile) as server,
+        make_server(args.host, args.port, token, store, workbench, mobile, apns=bool(apns)) as server,
         workbench or nullcontext(),
         mobile or nullcontext(),
         apns or nullcontext(),

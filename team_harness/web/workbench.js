@@ -1,3 +1,4 @@
+const categoryLabels = {report_change: "报表变更", data_analysis: "数据查询／分析", incident: "异常排查", system_change: "系统功能变更", unclassified: "待分类"};
 "use strict";
 
 const byId = id => document.getElementById(id);
@@ -68,7 +69,7 @@ function renderList(tasks) {
     const button = element("button", task.title, "task");
     button.type = "button";
     button.setAttribute("aria-current", String(task.id === activeId));
-    button.append(element("span", statusLabel(task.status, task.job_status)));
+    button.append(element("span", [categoryLabels[task.category], statusLabel(task.status, task.job_status)].filter(Boolean).join(" · ")));
     button.addEventListener("click", () => {
       activeId = task.id;
       refresh();
@@ -168,6 +169,72 @@ function makeReviewActions(task) {
   return wrapper;
 }
 
+function renderRouting(task, panel) {
+  if (!task.categories || !task.model_options) return;
+  const classification = task.routing?.classification;
+  const settings = task.routing?.settings || {};
+  const provider = settings.provider || "codex";
+  const fallback = settings.fallback ?? true;
+  const locked = ["queued", "running"].includes(task.job?.status);
+  const section = element("section", undefined, "evidence-details");
+  section.append(element("h3", "任务分类与模型"));
+
+  async function save(control, kind, data) {
+    control.disabled = true;
+    try {
+      await api("/tasks/" + task.id + "/commands", {
+        kind, ...data, key: commandKey(), revision: task.revision,
+      });
+      showNotice();
+      await refresh();
+    } catch (error) {
+      showNotice(error.message);
+      previousDetail = "";
+      await refresh();
+    } finally {
+      control.disabled = false;
+    }
+  }
+
+  function picker(label, choices, selected, change) {
+    const wrapper = element("label", label + " ");
+    const select = element("select");
+    for (const [value, name] of Object.entries(choices)) {
+      const option = element("option", name);
+      option.value = value;
+      select.append(option);
+    }
+    select.value = selected;
+    select.disabled = locked;
+    select.addEventListener("change", () => change(select));
+    wrapper.append(select);
+    const row = element("p");
+    row.append(wrapper);
+    section.append(row);
+  }
+
+  picker("任务类型", task.categories, classification?.category || "unclassified",
+    select => save(select, "set_classification", {category: select.value}));
+  const basis = [classification?.subtype, classification?.reason].filter(Boolean);
+  if (basis.length) section.append(element("p", basis.join(" · ")));
+  const models = Object.fromEntries(Object.entries(task.model_options).map(([key, model]) => [key, key + " · " + model]));
+  picker("选用模型", models, provider, select => save(select, "set_model", {provider: select.value, fallback}));
+  const toggle = element("input");
+  toggle.type = "checkbox";
+  toggle.checked = fallback;
+  toggle.disabled = locked || provider !== "codex";
+  toggle.addEventListener("change", () => save(toggle, "set_model", {provider, fallback: toggle.checked}));
+  const label = element("label", "Codex 失败后用 DeepSeek ");
+  label.append(toggle);
+  section.append(label);
+  for (const attempt of task.model_attempts || []) {
+    const stage = attempt.stage === "classification" ? "分类" : "调查";
+    const status = {succeeded: "已调用", failed: "失败", blocked: "未调用"}[attempt.result];
+    section.append(element("p", [stage, attempt.provider, attempt.model, status, attempt.reason].filter(Boolean).join(" · ")));
+  }
+  panel.append(section);
+}
+
 function renderDetail(task) {
   const signature = JSON.stringify(task);
   if (signature === previousDetail) return;
@@ -177,6 +244,7 @@ function renderDetail(task) {
     element("h2", task.title),
     element("p", statusLabel(task.status, task.job?.status), "muted"),
   );
+  renderRouting(task, panel);
   if (task.source) {
     const source = element("details", undefined, "evidence-details");
     source.append(element("summary", "需求系统来源 · " + task.source.demand_id + " · 版本 " + task.source.version),
@@ -208,7 +276,7 @@ function renderDetail(task) {
   }
   if (task.job?.message) {
     panel.append(element("p", task.job.message));
-    if (task.job.status === "awaiting_instruction") {
+    if (task.job.status === "awaiting_instruction" || (task.job.kind === "report_investigation" && task.job.status === "failed")) {
       const start = element("button", "开始调查");
       start.type = "button";
       start.addEventListener("click", async () => {
@@ -225,7 +293,7 @@ function renderDetail(task) {
         }
       });
       panel.append(start);
-    } else if (["development_demo", "report_investigation"].includes(task.job.kind) && task.job.status === "needs_input") {
+    } else if (["development_demo", "report_investigation", "classify_demand"].includes(task.job.kind) && task.job.status === "needs_input") {
       panel.append(makeClarificationForm(task));
     } else if (task.job.kind !== "report_investigation") {
       const retry = element("button", "用原问题创建新任务", "secondary");

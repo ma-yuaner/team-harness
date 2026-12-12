@@ -42,18 +42,18 @@ class DataSourcesTest(TestCase):
                     read_metric({"source": "flights", "metric": "room_nights", "date": day})
                 self.assertEqual(error.exception.status, 400)
 
-    def test_sum_uses_bound_filters_and_preserves_no_data(self):
+    def test_sum_uses_compact_dates_and_preserves_no_data(self):
         with TemporaryDirectory() as folder:
             path = Path(folder)
             database = path / "flights.sqlite"
             with closing(sqlite3.connect(database)) as connection:
                 connection.execute("CREATE TABLE report (dt TEXT, row_type TEXT, business_type TEXT, n INTEGER)")
                 connection.executemany("INSERT INTO report VALUES (?, ?, ?, ?)", [
-                    ("2026-12-06", "data", "issue", 15),
-                    ("2026-12-06", "data", "issue", 30),
-                    ("2026-12-06", "coverage", "issue", 1000),
-                    ("2026-12-06", "data", "refund", 99),
-                    ("2026-12-05", "data", "issue", 7),
+                    ("20261206", "data", "issue", 15),
+                    ("20261206", "data", "issue", 30),
+                    ("20261206", "coverage", "issue", 1000),
+                    ("20261206", "data", "refund", 99),
+                    ("20261205", "data", "issue", 7),
                 ])
                 connection.commit()
             config_path = path / "catalog.json"
@@ -64,7 +64,8 @@ class DataSourcesTest(TestCase):
                     "metrics": {
                         "tickets": {
                             "relation": "report", "date_column": "dt", "value_column": "n",
-                            "aggregate": "sum", "filters": {"row_type": "data", "business_type": "issue"},
+                            "aggregate": "sum", "date_format": "compact",
+                            "filters": {"row_type": "data", "business_type": "issue"},
                         },
                     },
                 },

@@ -11,6 +11,7 @@ import sqlite3
 
 from .chat import chat
 from .demand_images import MAX_SNAPSHOT
+from .demand_routing import CATEGORIES, models
 from .data_sources import QUERY_TOOL, catalog
 from .mobile import NOTICE_LABELS, validate_subscription
 from .report import REPORT_TOOL, ReportError
@@ -29,7 +30,7 @@ ASSETS = {
 }
 
 
-def make_server(host, port, token, store, workbench=None, mobile_push=None):
+def make_server(host, port, token, store, workbench=None, mobile_push=None, *, apns=None):
     expected = ("Bearer " + token).encode()
     ingress_token = os.getenv("HARNESS_DEMAND_INGRESS_TOKEN")
     if ingress_token and (not re.fullmatch(r"[A-Za-z0-9]{32,}", ingress_token) or ingress_token == token):
@@ -73,6 +74,9 @@ def make_server(host, port, token, store, workbench=None, mobile_push=None):
 
         def task_detail(self, task_id):
             task = store.detail(task_id)
+            if task.get("source") and workbench and workbench.demand_routing:
+                task["model_options"] = models()
+                task["categories"] = CATEGORIES
             plan = next((event["detail"] for event in reversed(task["events"])
                          if event["kind"] == "investigation_run"), None)
             task["can_develop"] = bool(workbench and workbench.report_delivery_mode and supported_plan(plan))
@@ -91,6 +95,8 @@ def make_server(host, port, token, store, workbench=None, mobile_push=None):
             return task
 
         def task_command(self, task_id, request):
+            if request.get("kind") in ("set_model", "set_classification") and not (workbench and workbench.demand_routing):
+                raise RequestError(503, "V7 来件分类与模型切换尚未启用。")
             enabled = bool(workbench and workbench.report_delivery_mode)
             return store.command(task_id, request, report_delivery=enabled,
                                  real_preview=enabled and live_available(),
@@ -182,6 +188,8 @@ def make_server(host, port, token, store, workbench=None, mobile_push=None):
                     r"(?:[a-f0-9]{2}){1,256}", device
                 ):
                     raise RequestError(400, "APNs 设备令牌无效。")
+                if apns is False:
+                    raise RequestError(503, "服务端未启用 APNs 推送。")
                 store.register_ios_device(device)
                 return self.respond(200, {"status": "registered"})
             if method == "DELETE" and self.path == "/ios/device":
@@ -203,7 +211,7 @@ def make_server(host, port, token, store, workbench=None, mobile_push=None):
                     return self.send_body(200, base64.b64decode(item["body"]), item["media_type"])
                 if method == "POST" and suffix == "/commands":
                     request = self.payload(8192)
-                    if request.get("kind") not in ("start_investigation", "start_development", "start_real_preview", "approve_release_rehearsal", "approve_publication", "verify_publication", "clarify", "review"):
+                    if request.get("kind") not in ("set_classification", "set_model", "start_investigation", "start_development", "start_real_preview", "approve_release_rehearsal", "approve_publication", "verify_publication", "clarify", "review"):
                         raise RequestError(403, "手机端仅支持调查、补充需求和验收。")
                     return self.respond(200, self.task_command(task_id, request))
             return self.respond(404, {"error": "not found"})

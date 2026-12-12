@@ -3,7 +3,9 @@ import argparse
 import os
 from pathlib import Path
 
+from .apns import APNs
 from .http import make_server
+from .mobile import MobilePush
 from .store import Store
 from .workbench import Workbench
 
@@ -20,7 +22,14 @@ def main():
     args.database.parent.mkdir(parents=True, exist_ok=True)
     store = Store(args.database)
     workbench = Workbench.configured(store)
-    with make_server(args.host, args.port, token, store, workbench) as server, workbench or nullcontext():
+    mobile = MobilePush.configured(store)
+    apns = APNs.configured(store)
+    with (
+        make_server(args.host, args.port, token, store, workbench, mobile) as server,
+        workbench or nullcontext(),
+        mobile or nullcontext(),
+        apns or nullcontext(),
+    ):
         print(f"Harness listening on {args.host}:{server.server_port}", flush=True)
         try:
             server.serve_forever()

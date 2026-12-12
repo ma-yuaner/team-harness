@@ -1,0 +1,16 @@
+{
+  "name": "Team Harness",
+  "short_name": "Harness",
+  "start_url": "/workbench",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f8f8",
+  "theme_color": "#00655d",
+  "icons": [
+    {
+      "src": "/harness-icon.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    }
+  ]
+}

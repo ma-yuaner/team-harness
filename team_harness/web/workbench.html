@@ -3,13 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>查询任务台 | Team Harness</title>
+  <title>Team Harness</title>
+  <meta name="theme-color" content="#00655d">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/harness-icon.png">
   <link rel="stylesheet" href="/workbench.css">
   <script src="/workbench.js" defer></script>
 </head>
 <body>
   <header class="site-header">
-    <h1>查询任务台</h1>
+    <h1>Team Harness</h1>
     <button id="disconnect" class="secondary" type="button" hidden>退出</button>
   </header>
   <main>
@@ -22,14 +25,53 @@
     </form>
     <p id="notice" role="status" hidden></p>
     <div id="workbench" hidden>
+      <details id="mobile-inbox" class="mobile-inbox">
+        <summary id="mobile-inbox-title">通知</summary>
+        <button id="enable-push" class="secondary" type="button" hidden>开启手机推送</button>
+        <ul id="mobile-notices"></ul>
+        <p id="mobile-empty" class="muted">暂无需求或交付通知。</p>
+      </details>
+      <section class="conversation" aria-label="AI 对话">
+        <div id="messages" role="log" aria-live="polite"></div>
+        <form id="chat" class="compose">
+          <label for="chat-message">你想做什么？</label>
+          <div class="input-row">
+            <textarea id="chat-message" rows="2" maxlength="200" required
+                      placeholder="例如：读取需求系统需求 TASK-DEMOFILTER"></textarea>
+            <button type="submit">发送</button>
+          </div>
+        </form>
+      </section>
+      <details id="task-drawer" class="task-drawer">
+        <summary>任务与验收</summary>
+      <details class="manual">
+        <summary>手动联调入口</summary>
       <form id="submit" class="compose">
-        <label for="question">要查什么？</label>
+        <div class="mode">
+          <label for="kind">任务类型</label>
+          <select id="kind">
+            <option value="metric">数据查询</option>
+            <option value="development_demo">开发演练</option>
+          </select>
+        </div>
+        <label id="question-label" for="question">要查什么？</label>
         <div class="input-row">
           <textarea id="question" rows="2" maxlength="200" required
                     placeholder="例如：查 2026-12-06 的出票量"></textarea>
           <button type="submit">创建任务</button>
         </div>
       </form>
+      <details class="demand-import">
+        <summary>导入需求系统需求</summary>
+        <form id="import-demand">
+          <label for="demand-file">需求系统导出的需求 JSON</label>
+          <input id="demand-file" type="file" accept="application/json,.json" required>
+          <pre id="demand-preview" hidden></pre>
+          <p class="muted">确认原文适合进入当前开发演练。启用模型时，原文会交给模型判断。</p>
+          <button id="import-button" type="submit" disabled>导入并开始评估</button>
+        </form>
+      </details>
+      </details>
       <div class="layout">
         <aside>
           <h2>最近任务</h2>
@@ -40,6 +82,7 @@
           <p class="muted">选择一条任务查看结果和执行记录。</p>
         </section>
       </div>
+      </details>
     </div>
   </main>
 </body>

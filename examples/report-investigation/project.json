@@ -1,0 +1,21 @@
+{
+  "projects": [
+    {
+      "id": "reporting",
+      "repository_env": "HARNESS_REPORT_REPOSITORY",
+      "knowledge_root_env": "HARNESS_REPORT_KNOWLEDGE",
+      "knowledge": ["project.md", "report-platform-skill.md"],
+      "skill": "report-platform-skill.md",
+      "search_paths": ["examples/report-investigation"],
+      "report_anchor": "全量-查询成功率",
+      "report_title_tail": "数据日报",
+      "lookup": {
+        "connection_file_env": "HARNESS_REPORT_DB_FILE",
+        "database": "demo_catalog",
+        "table": "platform_dictionary",
+        "name_column": "ota_cname",
+        "code_column": "ota_code"
+      }
+    }
+  ]
+}

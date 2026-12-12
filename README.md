@@ -218,3 +218,193 @@ data/v3-demo/mysql-venv/bin/python -m team_harness --port 8082 --database data/v
 退回会保存原因；补充问题或重试可在页面用原问题创建新任务。
 页面面向维护者联调，访问范围沿用共享令牌。目标机器上线前需要验证模型及数据库
 网络、数据目录和持久任务库，并为远程访问配置获准的私有入口。
+
+## V5 模拟开发交付
+
+设置 `HARNESS_DEVELOPMENT_DEMO=1`，然后启动服务，在 `/workbench` 选择「开发演练」。
+默认使用本机 Codex CLI 的 ChatGPT 登录会话，先判断需求，再生成模拟项目的代码。
+用 `codex login status` 确认登录。默认使用 `gpt-6.2-sol`，可通过
+`HARNESS_DEVELOPMENT_CODEX_MODEL` 换成账号支持的模型。此模式无需 API Key 或公司数据库。
+
+- 提交「把任务状态改得更合理」，预期是「需补充」，并且不会修改代码。在原任务里回复追问后可继续，历史保留追问和回复。
+- 提交「给任务列表加状态筛选，支持待验收、已接受和已退回」，预期进入「待验收」。
+  页面显示 Codex 执行者、产品判断、生成的差异、独立测试输出和验收入口。
+
+Harness 校验生成的代码，写入临时项目，并从固定验收用例运行测试。
+提交给模型的是演练需求和合成项目片段。真实项目、凭证和业务数据无需参与。
+`HARNESS_DEVELOPMENT_EXECUTOR=fixture` 可运行早期的预设离线演练，
+用来检查页面及任务状态。当前 Codex 演练只覆盖模拟任务列表的状态筛选。
+
+### 从需求系统交接需求
+
+在需求系统需求看板对一条已保存的需求选择「导出给参谋长」。回到任务台，
+展开「导入需求系统需求」，选择该 JSON 并核对内容，再点击「导入并开始评估」。
+导入由当前维护者发起，演练只修改模拟项目。同一需求 ID 和版本重复导入会打开原任务；
+同版本内容发生冲突时会提示核对。任务详情可查看来源版本和收到的原文。
+导入不会调用需求系统服务或更新需求系统状态。启用 Codex 时，仅用合成或已获准交给模型的需求演练。
+
+### 从对话使用工具
+
+打开 `/workbench`，直接在对话框说明想做什么。Codex 可答复讨论、提交单日查数任务，
+或者读取及处理已登记的需求系统需求。任务结果和验收证据在「任务与验收」查看。
+单日取数仍须开启 V4 的数据配置。开发动作仍限制在 V5 的模拟项目。
+
+本机演练可把 `HARNESS_DEMAND_INTAKE_SNAPSHOTS` 指向存放已获准的需求系统导出件目录，
+例如之前准备的模拟目录。启动后可以说「读取需求系统需求 TASK-DEMOFILTER」。
+只读会展示指定需求；明确要求处理且指明需求时才提交任务。
+本版本读取本地导出件，尚未接通线上需求系统 API。聊天上下文保留在当前页面，任务证据由服务端保存。
+
+## V6 手机需求收件箱
+
+个人试用仍使用维护者令牌。网页上方的「通知」列出新需求、追问和交付，
+点击可定位原任务。在任务中回复「按这个做」即可交给后台；范围仍模糊时保留追问。
+离开网页后任务继续，结果回到同一个任务。默认只支持登记一台推送设备。
+
+### 需求系统转发
+
+在 Harness 设置 `HARNESS_DEVELOPMENT_DEMO=1` 和一把独立的
+`HARNESS_DEMAND_INGRESS_TOKEN`（`openssl rand -hex 32`）。
+在配套的需求系统版本设置同一把入口令牌，以及
+`HARNESS_DEMAND_URL`（例如本机联调的 `http://127.0.0.1:8086/inbox/demand`）。
+Harness 仍需独立的 `HARNESS_TOKEN` 用于页面登录。需求系统启用后只转发新登记的正式需求。
+同一版本重送只产生一条通知和一条任务。解除配置即停转发，表中已有回执保留。
+本机验证可先使用 `HARNESS_DEVELOPMENT_EXECUTOR=fixture`，再切为
+`codex` 实测模型判断、生成和测试。锁屏推送配置不影响网页收件箱。
+
+### 手机锁屏推送
+
+在能持续运行的主机中安装 `python3 -m pip install -r requirements-mobile.txt`。
+用一个权限受限的私有目录保存推送密钥。在该目录执行 `vapid --gen` 生成密钥，
+并用 `vapid --applicationServerKey` 取得公钥。已有密钥时沿用同一对，不重新生成。
+服务端设置 `HARNESS_PUSH_PRIVATE_KEY`（私钥 PEM 的绝对路径）、
+`HARNESS_PUSH_PUBLIC_KEY`（applicationServerKey 输出的值）和
+`HARNESS_PUSH_SUBJECT`（例如 `mailto:admin@example.com`）。
+
+在手机可访问的固定 HTTPS 地址打开 `/workbench`。iPhone 用户先把网页添加到主屏幕，
+再从图标打开。登录后在「通知」点「开启手机推送」并授权。
+锁屏消息只含通用提醒，点击后跳转对应的任务，内容在授权后读取。
+同一服务当前只保管一台设备的订阅，重新订阅会替换旧设备。推送服务接受消息与手机实际
+展示是两个状态，实际锁屏行为须用目标手机验证。
+
+## V6 图片报表调查
+
+配置后，需求系统的正式需求可带 PNG 或 JPEG 原图进入 Harness，触发只读调查。
+结果在「任务与验收」中显示原图、命中依据、仓库提交、知识版本、字典查询结果和拟改清单。
+含图片的需求使用 v2 格式，原有纯文字交接继续使用 v1。
+
+### 在本机配置
+
+1. 复制或维护 `examples/report-investigation/project.json` 作为项目清单。
+   `projects` 中的每项登记仓库和知识路径绑定、报表检索线索及允许读取的字典。
+   仓库应为有权限的本地 Git 检出，查询依据为其当前 HEAD，工作区未提交内容不参与调查。
+2. 将业务资料和技能 Markdown 保存在登记的知识根目录。
+   可以用 Obsidian 打开同一个目录。知识入口按项目登记，任务会记下加载文件的 SHA-256。
+   技能的 `- 验收：` 行进入验收计划，项目文件的 `- 验证原则：` 和 `- 发布规则：` 行进入项目依据。
+3. macOS 主机用 `swiftc team_harness/report_ocr.swift -o data/report-ocr` 编译本地 OCR。
+   其他环境可绑定自有 OCR 可执行文件，契约是接收单个图片路径并以 UTF-8 向 stdout 输出识别文本。
+   图像由本地适配器处理，当前调查流程无需模型账号。
+4. 在已有 Harness 启动环境中设置以下变量。MySQL 连接 JSON 使用 `0600` 权限，
+   沿用本项目的 `data/v3-live/setup_demo_catalog.py` 录入方式。启动解释器需能导入 `pymysql`。
+
+```sh
+export HARNESS_REPORT_PROJECTS="$PWD/examples/report-investigation/project.json"
+export HARNESS_REPORT_KNOWLEDGE="$PWD/examples/report-investigation"
+export HARNESS_REPORT_REPOSITORY="/path/to/authorized/example-report-repo"
+export HARNESS_REPORT_OCR="$PWD/data/report-ocr"
+export HARNESS_REPORT_DB_FILE="$PWD/data/v3-live/demo_catalog.connection.json"
+```
+
+5. 需求系统继续使用与 Harness 配对的入口令牌和 `HARNESS_DEMAND_URL`，另设置
+   `HARNESS_DEMAND_IMAGES=1`。先给正式需求绑定截图再提交。之后补图会形成新的来源版本，
+   同版本内容相同则复用任务。每个版本独立保留证据。
+6. 从需求系统提交报表截图和一句增加平台的需求。在 Harness 打开来源原图和只读调查结果。
+   项目、脚本或平台无法唯一判断时，可在调查任务中补充，随后复跑。
+
+当前只读技能覆盖「按平台编码筛选、通过登记字典映射名称」的发送类 Python 报表，
+并能识别固定分类排序。涉及其他取数结构、动态名单或未登记的发布路径时需要补充项目规则。
+第 8–12 项的代码写入、真实数据预览和审批发布由后续工作接入。
+已经部署的需求系统实例要启用此功能，需更新其服务端版本并设置图片转发开关。
+
+### 开放式只读调查和手机验收
+
+向现有 Harness 启动环境追加以下配置。使用获准处理该项目资料的 Codex 登录，
+并在同一终端确认 `codex login status`。`HARNESS_REPORT_MODEL_SHARE=1` 表示允许把该任务原话、
+OCR 文字及选中的项目知识、代码片段和查询结果交给配置的模型。
+运行时只由 Harness 调用登记的搜索、代码片段读取和业务字典工具。图片、连接文件和凭据留在本机。
+开放调查每轮最多九次模型决策。需要补充时保留已取得的证据，补充后重新只读调查。
+
+```sh
+export HARNESS_REPORT_MODEL=gpt-6.2-sol
+export HARNESS_REPORT_MODEL_SHARE=1
+```
+
+1. 更新并重启 Harness 与需求系统。配置「在本机配置」所列项目路径，需求系统设置
+   `HARNESS_DEMAND_IMAGES=1`，并把 `HARNESS_DEMAND_URL` 指向服务端可访问的
+   Harness `/inbox/demand` HTTPS 地址，继续使用两端匹配的独立入口令牌。
+2. 在手机打开 Harness 的固定 HTTPS `/workbench` 地址。iPhone 添加到主屏幕后，
+   从图标打开、登录，在「通知」启用 Web Push 并授予系统权限。首次配置 VAPID 和服务端
+   推送变量见上面的「手机锁屏推送」。若通知打开了一个新窗口，按页面提示登录。
+3. 在手机的需求系统新建正式需求，先绑定日报截图，原话写「这个表，把示例平台，也加进去」。
+   等待 Harness 提醒，打开原任务，确认状态为「等待你的指令」。
+4. 点击「开始调查」，可离开页面。收到下一条通知后，打开原任务查看脚本、编码、变更计划
+   和「调查步骤与证据」。这一步是只读计划验收。
+5. 再发一条陌生类型的报表需求，比如给另一张报表增加退款金额。确认模型会按证据改变调查路线。
+   源资料缺少退款口径时，应回传已定位的内容和具体问题，在原任务补充后继续调查。
+
+手机端锁屏实收需要使用目标手机在实际 HTTPS 地址验收。手机收件、下令和回传的本机 HTTP
+联调与实际推送送达分别验证。
+
+## 原生 iPhone 收件箱
+
+[打开原生 App 工程和装机说明](ios/README.md)。SwiftUI App 通过独立手机凭据访问
+Harness，同一份任务记录支持通知、原图、调查指令、需求补充和验收。
+配置 APNs 后可收到系统通知，并从通知直接打开原任务。
+
+### 日报开发与预览
+
+`HARNESS_REPORT_DELIVERY=fixture` 启用已登记 OTA 日报的隔离开发和合成预览。
+该模式需要 `numpy`、`pandas`、`matplotlib`。在手机接受调查计划后，点「开始开发与测试」；
+如果尚未接受，点「接受计划并开始开发」。重复点击会复用同一命令；进程中断后会重跑隔离预览。
+回到同一任务查看差异、校验结果和图片。
+
+`HARNESS_REPORT_DELIVERY=live` 改用真实日报数据。启动时另设
+`HARNESS_REPORT_BID_FILE` 指向获准的 demo_metrics 只读 MySQL JSON 文件，
+并设置 `HARNESS_REPORT_PREVIEW_DATE=YYYY-MM-DD`。选择示例平台有数据的业务日期，现场流程仍只读。
+本阶段仅支持已核对的 OTA 日报脚本基线，隔离生成补丁及预览。发版和正式报表发送保留独立流程。
+
+### 合成验收后申请真实数据复验
+
+保持 `HARNESS_REPORT_DELIVERY=fixture`，同时为服务配置
+`HARNESS_REPORT_BID_FILE`（可先指向尚未录入的文件）。使用现有 Python 环境录入：
+
+```sh
+./data/v3-demo/mysql-venv/bin/python -m team_harness.setup_demo_metrics
+```
+
+默认保存到 `data/v3-live/demo_metrics.connection.json`。如果当前终端有获准复用且指向
+demo_metrics 的 `HARNESS_FLIGHTS_DB`，可加 `--from-existing-env`。凭据只用于本机后台服务。
+原任务合成结果已接受后，刷新任务并点「用真实数据复验」。未指定日期时，
+Harness 在最近 30 个完整业务日内找该平台最新有数据的一天。两个版本的验收记录分别留存。
+
+### 正式发布适配器
+
+发布入口由项目维护者根据已确认的运行部署链登记。项目配置可增加 `publication`，
+包含 `target`（运行环境）、`procedure`（实际动作）、`evidence`（调度或发布依据）、
+`adapter_env`（指向绝对路径可执行文件的环境变量名）。没有登记或未通过本地发版演练时，
+工作台不会提供正式批准按钮。OTA 日报示例未预填正式入口。
+
+适配器在 stdin 接收 JSON，分别接受 `publish` 与 `verify`。
+`publish` 接收 `operation_id`、`target`、`baseline`、`result_sha256`、`path`、`patch`；
+部署后返回同一操作 ID、`status: deployed`、运行脚本的 `result_sha256` 与 `receipt`。
+适配器须以操作 ID 去重，并在写入前核对实际部署基线、目标和权限。
+`verify` 只读，不带补丁。返回同一操作 ID 和 `pending`、`unknown` 或 `verified`；
+`verified` 必须包含匹配的运行脚本摘要、可追溯的 `report_reference` 与 `platform_found: true`。
+回执不明或进程中断时，通过同一操作 ID 只读对账，Harness 不自动重试发布。
+
+## 公开版示例
+
+项目配置与脚本使用合成示例。可在具有 Git 历史的示例项目中使用
+`examples/report-investigation/daily_report.py` 练习日报调查和隔离补丁。
+数据库说明使用公开示例表。真实连接需由部署者提供适配后的项目配置和凭据。
+需求导出使用 `system: demand_intake`，本地快照目录配置使用
+`HARNESS_DEMAND_INTAKE_SNAPSHOTS`。iOS 签名需配置自己的 Team 和 Bundle ID。

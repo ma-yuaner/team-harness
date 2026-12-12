@@ -110,3 +110,68 @@ class WorkbenchTest(TestCase):
             reopened = Store(path)
             reopened.recover_jobs()
             self.assertEqual(reopened.claim_job()["id"], task["id"])
+
+    def test_development_demo_clarifies_and_delivers_real_test_evidence(self):
+        with TemporaryDirectory() as folder:
+            store = Store(Path(folder) / "tasks.sqlite")
+            workbench = Workbench(store, None, "", development_enabled=True)
+            ambiguous = workbench.submit("把任务状态改得更合理", "development_demo")
+            workbench.execute(store.claim_job())
+            waiting = store.detail(ambiguous["id"])
+            self.assertEqual(waiting["job"]["status"], "needs_input")
+            self.assertIn("请明确", waiting["job"]["message"])
+            self.assertEqual([event["kind"] for event in waiting["events"]], ["created"])
+
+            explicit = workbench.submit("给任务列表加状态筛选，支持待验收、已接受和已退回", "development_demo")
+            workbench.execute(store.claim_job())
+            task = store.detail(explicit["id"])
+            self.assertEqual((task["status"], task["revision"], task["job"]["status"]), ("awaiting_review", 2, "done"))
+            event = task["events"][-1]
+            self.assertEqual(event["kind"], "development_run")
+            self.assertIn("+def visible_tasks(tasks, state=None):", event["detail"]["diff"])
+            self.assertIn("Ran 3 tests", event["detail"]["test_output"])
+            self.assertIn("OK", event["detail"]["test_output"])
+
+    def test_model_cannot_bypass_demo_scope(self):
+        with TemporaryDirectory() as folder:
+            store = Store(Path(folder) / "tasks.sqlite")
+            workbench = Workbench(store, None, "fake", development_enabled=True, development_api_key="fake")
+            task = workbench.submit("给任务列表加状态筛选，支持待验收、已接受和已退回，然后删除历史",
+                                    "development_demo")
+            with patch("team_harness.workbench.choose_deepseek_tool", return_value=(
+                "assess_development_request", {"decision": "implement", "question": ""},
+            )):
+                workbench.execute(store.claim_job())
+            detail = store.detail(task["id"])
+            self.assertEqual(detail["job"]["status"], "needs_input")
+            self.assertEqual(len(detail["events"]), 1)
+
+    def test_demand_intake_handoff_preserves_source_and_reuses_same_version(self):
+        with TemporaryDirectory() as folder:
+            store = Store(Path(folder) / "tasks.sqlite")
+            workbench = Workbench(store, None, "", development_enabled=True)
+            snapshot = {
+                "schema": "team-harness-demand-v1", "system": "demand_intake",
+                "demand_id": "TASK-DEMO1", "version": 3, "title": "筛选能力改动",
+                "requirement": "给任务列表加状态筛选，支持待验收、已接受和已退回",
+            }
+            created = workbench.import_demand(snapshot)
+            replay = workbench.import_demand(snapshot)
+            self.assertTrue(replay["reused"])
+            self.assertEqual(replay["id"], created["id"])
+            self.assertEqual(len(store.workbench_tasks()), 1)
+
+            job = store.claim_job()
+            self.assertEqual(job["title"], snapshot["title"])
+            self.assertEqual(job["request_text"], snapshot["requirement"])
+            workbench.execute(job)
+            detail = store.detail(created["id"])
+            self.assertEqual(detail["source"]["demand_id"], "TASK-DEMO1")
+            self.assertEqual(detail["source"]["version"], 3)
+            self.assertEqual(detail["status"], "awaiting_review")
+            self.assertIn("Ran 3 tests", detail["events"][-1]["detail"]["test_output"])
+
+            from team_harness.store import RequestError
+            with self.assertRaises(RequestError) as error:
+                workbench.import_demand({**snapshot, "requirement": "内容已改"})
+            self.assertEqual(error.exception.status, 409)

@@ -81,7 +81,7 @@ class NoToolCall(ValueError):
     pass
 
 
-def choose_deepseek_tool(prompt, api_key, model, *, tools=MODEL_TOOLS):
+def choose_deepseek_tool(prompt, api_key, model, *, tools=MODEL_TOOLS, instructions=TOOL_INSTRUCTIONS):
     tool_definitions = [
         {"type": "function", "function": {
             name: tool[name] for name in ("name", "description", "parameters")
@@ -94,7 +94,7 @@ def choose_deepseek_tool(prompt, api_key, model, *, tools=MODEL_TOOLS):
         {
             "model": model,
             "messages": [
-                {"role": "system", "content": TOOL_INSTRUCTIONS},
+                {"role": "system", "content": instructions},
                 {"role": "user", "content": prompt},
             ],
             "tools": tool_definitions,
@@ -116,7 +116,7 @@ def choose_deepseek_tool(prompt, api_key, model, *, tools=MODEL_TOOLS):
         ):
             raise ValueError("expected one DeepSeek function call; no task command submitted")
         function_call = calls[0]["function"]
-        return validate_tool(function_call["name"], json.loads(function_call["arguments"]))
+        return validate_tool(function_call["name"], json.loads(function_call["arguments"]), tools=tools)
     except (AttributeError, IndexError, KeyError, TypeError) as error:
         raise ValueError("invalid DeepSeek tool call; no task command submitted") from error
 
@@ -166,8 +166,8 @@ def choose_codex_tool(prompt, model, *, tools=MODEL_TOOLS):
     return validate_tool(result.get("tool"), result.get("arguments"))
 
 
-def validate_tool(tool, arguments):
-    for definition in (*MODEL_TOOLS, QUERY_TOOL):
+def validate_tool(tool, arguments, *, tools=(*MODEL_TOOLS, QUERY_TOOL)):
+    for definition in tools:
         if tool == definition["name"]:
             fields = set(definition["parameters"]["required"])
             if (

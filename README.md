@@ -429,3 +429,20 @@ Harness 在最近 30 个完整业务日内找该平台最新有数据的一天�
 数据库说明使用公开示例表。真实连接需由部署者提供适配后的项目配置和凭据。
 需求导出使用 `system: demand_intake`，本地快照目录配置使用
 `HARNESS_DEMAND_INTAKE_SNAPSHOTS`。iOS 签名需配置自己的 Team 和 Bundle ID。
+
+## 经营会价值判断
+
+在仓库根目录用已授权的会前摘要运行。先创建本地 data 目录。指定 --discover 时只提供 meeting、as_of、facts，模型自行发现事项。已有事项则增加 items 编号与文本映射，省略 --discover。仅会前材料和所选范围内有效的已批准规则进入 Codex。输出文件须使用新名称。
+
+```sh
+mkdir -p data
+python3 -m team_harness.meeting_brief rank examples/meeting/signals.json data/brief.json --discover --scope demo --model gpt-6.2-astra
+```
+
+每项可选立即处理、计划处理、持续观察、不处理或待补证。核对回执中的事项编号后记录纠偏。以下以 I1 为例。
+
+```sh
+python3 -m team_harness.meeting_brief feedback data/brief.json I1 不处理 --reason '影响已经消除' --condition '已恢复且无后续责任'
+```
+
+命令输出本地案例路径。原因或条件缺失时只留单次记录。经有权人员确认后用 approve 案例路径 范围 开始日 结束日 登记，日期用 YYYY-MM-DD。后续 rank 指定相同 --scope 时按会前日期加载。使用 replay 新回执 案例路径 核对同一输入的处置选择，compare 回执 排序答案 核对完整顺序。每条命令均使用 python3 -m team_harness.meeting_brief 前缀。发现模式自行分配编号，跨次发现须先按内容核对事项。仅生成工作建议。

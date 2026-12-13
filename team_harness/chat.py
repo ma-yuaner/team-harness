@@ -7,6 +7,7 @@ import re
 
 from .development_codex import TEXT, output_schema, run_codex
 from .store import RequestError
+from .knowledge_chat import answer
 
 
 ACTIONS = ("reply", "query_metric", "read_demand_intake", "develop_demand_intake", "develop_demo")
@@ -53,6 +54,11 @@ def chat(workbench, message, history):
         raise RequestError(400, "对话上下文格式错误。")
     if not workbench.codex_model:
         raise RequestError(503, "对话需要启用 Codex。")
+    if message.startswith("问公司："):
+        try:
+            return answer(workbench, message[4:].strip(), explicit=True)
+        except (OSError, RuntimeError) as error:
+            raise RequestError(502, "知识问答暂不可用。") from error
     snapshots = demand_intake_snapshots()
     latest = {}
     for item in snapshots:
@@ -84,6 +90,12 @@ def chat(workbench, message, history):
     if action not in ACTIONS:
         raise RequestError(502, "模型没有返回可执行的对话动作。")
     if action == "reply":
+        try:
+            grounded = answer(workbench, message)
+        except (OSError, RuntimeError) as error:
+            raise RequestError(502, "知识问答暂不可用。") from error
+        if grounded:
+            return grounded
         return {"reply": result["reply"].strip() or "请再说具体一点。"}
     if action == "query_metric":
         task = workbench.submit(message, "metric")

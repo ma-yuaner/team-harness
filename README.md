@@ -446,3 +446,9 @@ python3 -m team_harness.meeting_brief feedback data/brief.json I1 不处理 --re
 ```
 
 命令输出本地案例路径。原因或条件缺失时只留单次记录。经有权人员确认后用 approve 案例路径 范围 开始日 结束日 登记，日期用 YYYY-MM-DD。后续 rank 指定相同 --scope 时按会前日期加载。使用 replay 新回执 案例路径 核对同一输入的处置选择，compare 回执 排序答案 核对完整顺序。每条命令均使用 python3 -m team_harness.meeting_brief 前缀。发现模式自行分配编号，跨次发现须先按内容核对事项。仅生成工作建议。
+
+## 项目知识问答
+
+服务端指定 HARNESS_CHAT_PROJECT 为已登记项目 ID，在 HARNESS_REPORT_PROJECTS 对应项目中设置 chat_knowledge 为 true，授权后设置 HARNESS_REPORT_MODEL_SHARE=1。沿用 knowledge_root_env、knowledge、skill 登记和 HARNESS_DEVELOPMENT_CODEX_MODEL。接入前确认该实例的访问者均可查看此项目摘录。
+
+普通对话进入回复分支后查询授权文档。以「问公司：」开头可直接查询。按词和中文相邻双字匹配，最多取五段，模型返回编号后由服务端附原文及文件行号。引用编号仅校验范围。知识缺口按项目、原问题及原因在任务数据库旁的 .knowledge.sqlite3 文件中累计，受控本地保存。关闭项目 chat_knowledge 并重启可停用。

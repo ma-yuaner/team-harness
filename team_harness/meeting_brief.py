@@ -70,7 +70,7 @@ def compare(brief, expected):
                             for n, item in enumerate(order, 1) if predicted[n - 1] != item]}
 
 
-def main():
+def main(*, company=None, share=False, model=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("rank")
@@ -100,6 +100,26 @@ def main():
     check.add_argument("brief")
     check.add_argument("expected")
     args = parser.parse_args()
+    if company is not None:
+        from .company import inside
+
+        if args.command == "rank":
+            if not share:
+                parser.error("当前公司尚未授权模型读取会议资料。")
+            args.model = model
+            args.scope = company.name
+        if hasattr(args, "memory"):
+            args.memory = company / "memory"
+        for field in ("packet", "output", "brief", "expected"):
+            if hasattr(args, field):
+                setattr(args, field, inside(company / "cases", getattr(args, field)))
+        if args.command == "approve":
+            if args.scope != company.name:
+                parser.error("规则范围与公司不一致")
+            args.case = inside(company / "memory", args.case)
+        if args.command == "replay":
+            args.cases = [inside(company / "memory", path) for path in args.cases]
+    rules_folder = company / "decisions" if company else getattr(args, "memory", None)
     if args.command == "replay":
         brief = read(args.brief)
         for case in args.cases:
@@ -107,14 +127,14 @@ def main():
     elif args.command == "feedback":
         print(value.feedback(args.memory, read(args.brief), args.item, args.action, args.reason, args.condition))
     elif args.command == "approve":
-        value.approve(args.memory, args.case, args.scope, args.start, args.end)
+        value.approve(rules_folder, args.case, args.scope, args.start, args.end)
     elif args.command == "compare":
         print(json.dumps(compare(read(args.brief), read(args.expected)), ensure_ascii=False, indent=2))
     else:
         if Path(args.output).exists():
             parser.error("排序回执已存在，请保留原结果。")
         packet = read(args.packet)
-        rules = value.active_rules(args.memory, args.scope, packet["as_of"]) if args.scope else []
+        rules = value.active_rules(rules_folder, args.scope, packet["as_of"]) if args.scope else []
         if args.discover:
             packet = value.discover(packet, args.model)
             if not packet["items"]:

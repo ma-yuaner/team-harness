@@ -452,3 +452,18 @@ python3 -m team_harness.meeting_brief feedback data/brief.json I1 不处理 --re
 服务端指定 HARNESS_CHAT_PROJECT 为已登记项目 ID，在 HARNESS_REPORT_PROJECTS 对应项目中设置 chat_knowledge 为 true，授权后设置 HARNESS_REPORT_MODEL_SHARE=1。沿用 knowledge_root_env、knowledge、skill 登记和 HARNESS_DEVELOPMENT_CODEX_MODEL。接入前确认该实例的访问者均可查看此项目摘录。
 
 普通对话进入回复分支后查询授权文档。以「问公司：」开头可直接查询。按词和中文相邻双字匹配，最多取五段，模型返回编号后由服务端附原文及文件行号。引用编号仅校验范围。知识缺口按项目、原问题及原因在任务数据库旁的 .knowledge.sqlite3 文件中累计，受控本地保存。关闭项目 chat_knowledge 并重启可停用。
+
+## 按公司独立运行
+
+每家公司首次执行 init，后续每次显式指定公司编号。并行运行时选择不同端口。
+
+```sh
+python3 -m team_harness.company example init
+python3 -m team_harness.company example status
+python3 -m team_harness.company example search "收入定义"
+python3 -m team_harness.company example serve --port 8081
+```
+
+默认目录为 `~/.team-harness/workspaces/example/`。将授权的 Markdown 放入 knowledge，在 permissions/profile.json 的 documents 登记相对路径（每份最多 32 KiB）。sources 使用 HARNESS_DATA_CATALOG 或 COMPANY_DB_ 开头的变量名，值为 data-sources 下的相对文件路径。模型共享 model_share 默认关闭，授权后才能启用。使用本空间 permissions/token 登录，runtime 保存任务库。不要提交私有目录。
+
+通过 `python3 -m team_harness.company example meeting --help` 查看会议操作。输入和输出相对 cases，反馈和回放案例相对 memory，批准时 scope 必须等于公司编号，已确认规则放入 decisions。历史资料需单独导入，无自动同步。旧启动命令不切换空间。此机制按进程选择配置，同一系统用户仍可读取多个空间。

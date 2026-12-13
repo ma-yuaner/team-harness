@@ -64,7 +64,7 @@ class Workbench:
         codex_model = os.getenv("HARNESS_DEVELOPMENT_CODEX_MODEL", "gpt-6.2-sol")
         return cls(store, metric_key, os.getenv("HARNESS_WORKBENCH_MODEL", "deepseek-flash"),
                    development_enabled=development_enabled, development_api_key=api_key,
-                   codex_model=codex_model if executor == "codex" else None, report_projects=projects,
+                   codex_model=codex_model if executor == "codex" and (not os.getenv("COMPANY_DOCS") or os.getenv("HARNESS_REPORT_MODEL_SHARE") == "1") else None, report_projects=projects,
                    report_model=report_model, report_delivery_mode=delivery_mode,
                    release_rehearsal=os.getenv("HARNESS_RELEASE_REHEARSAL") == "1", demand_routing=demand_routing)
 
